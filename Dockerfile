@@ -4,6 +4,7 @@ WORKDIR /app
 
 COPY pyproject.toml ./
 COPY src ./src
+COPY models ./models
 COPY tests ./tests
 
 RUN pip install --no-cache-dir .

@@ -2,11 +2,14 @@ services:
   anongw:
     build: .
     ports:
-      - "8000:8000"
+      # Хост-порты настраиваются переменными: ANONGW_PORT / MOCK_PORT (конфликты с другими проектами)
+      - "${ANONGW_PORT:-8000}:8000"
     environment:
       ANONGW_MODEL_BASE_URL: http://mock-llm:9000
       ANONGW_SERVICE_API_KEY: dev-service-key
       ANONGW_MODEL_API_KEY: dev-model-key
+      # Прод-режим: обезличивание обученной моделью (персоны/адреса)
+      ANONGW_NER_MODEL_PATH: /app/models/rub-v1
     depends_on:
       mock-llm:
         condition: service_healthy
@@ -26,7 +29,7 @@ services:
     build: .
     command: python -m uvicorn tests.mock_llm.app:app --host 0.0.0.0 --port 9000
     ports:
-      - "9000:9000"
+      - "${MOCK_PORT:-9000}:9000"
     healthcheck:
       test:
         [
