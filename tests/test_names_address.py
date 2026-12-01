@@ -101,3 +101,17 @@ async def test_full_pipeline_person_and_address(tmp_path) -> None:
     # Разные падежи имени и тот же адрес — прежние маркеры
     assert "PERSON_1" in second.text
     assert "ADDRESS_1" in second.text
+
+
+def test_pools_covered_by_dictionaries() -> None:
+    """Страж дрейфа: все имена пулов датасета леммами покрыты словарями Р2
+    (причина: имена недели 4 не попали в словари — персона терялась)."""
+    from dataset.generator.pools import NAME_FORMS
+
+    from anongw.anonymizer.names import _FIRST_NAMES, _SURNAMES, detect_persons
+
+    for person in NAME_FORMS:
+        first, second = person["nom"].split()
+        spans = detect_persons(f"Упомянут {first} {second}")
+        assert spans, f"«{first} {second}» не найдена правилами"
+        assert _FIRST_NAMES | _SURNAMES

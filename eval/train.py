@@ -28,11 +28,18 @@ from transformers import (
 from eval.bio import LABELS
 from eval.metrics import span_metrics
 
-# Линейка моделей (training.md §5): участник → (модель, lr по протоколу §6)
+# Линейка моделей (training.md §5 + ресерч финального спринта):
+# участник → (модель, lr по протоколу §6)
 PRESETS: dict[str, tuple[str, float]] = {
     "C1": ("cointegrated/rubert-tiny2", 1e-4),
     "C2": ("DeepPavlov/rubert-base-cased", 3e-5),
     "C3": ("xlm-roberta-base", 3e-5),
+    # Ресерч моделей для дообучения (финальный спринт v1.1):
+    "PII": ("redmadrobot-rnd/rubert-base-pii-ner", 3e-5),  # готовая русская PII-NER — дообучение
+    "MDB": ("microsoft/mdeberta-v3-base", 3e-5),  # 86M, бьёт XLM-R на мультиязычных задачах
+    "XLM": ("xlm-roberta-base", 2e-5),
+    "RUB": ("ai-forever/ruBert-base", 3e-5),  # SberDevices, монолингвальный русский
+    "C2B": ("DeepPavlov/rubert-base-cased", 3e-5),  # ретрай: 10 эпох (см. LINEUP)
 }
 
 
@@ -83,7 +90,12 @@ def main() -> None:
     parser.add_argument("--epochs", type=int, default=10)
     parser.add_argument("--batch", type=int, default=16)
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--cpu", action="store_true", default=True)
+    parser.add_argument(
+        "--cpu",
+        action="store_true",
+        default=False,
+        help="форсировать CPU (по умолчанию GPU, если доступен)",
+    )
     args = parser.parse_args()
 
     model_name = args.model or PRESETS[args.participant][0]
@@ -97,6 +109,7 @@ def main() -> None:
         num_labels=len(LABELS),
         id2label=dict(enumerate(LABELS)),
         label2id={label: i for i, label in enumerate(LABELS)},
+        ignore_mismatched_sizes=True,  # у PII-pretrained голова с другой разметкой — заменяем
     )
 
     train_set = BioDataset(args.bio / "train.jsonl")
@@ -124,6 +137,7 @@ def main() -> None:
         weight_decay=0.01,
         seed=args.seed,
         use_cpu=args.cpu,
+        fp16=not args.cpu,
         report_to=[],
     )
 

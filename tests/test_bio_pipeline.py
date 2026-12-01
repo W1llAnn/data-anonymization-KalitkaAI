@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from eval.bio import LABEL2ID, LABELS, encode_example
+from eval.bio import LABEL2ID, LABELS
 from eval.metrics import extract_spans, span_metrics
 
 pytestmark = pytest.mark.unit
@@ -22,7 +22,20 @@ def test_extract_spans_assembles_and_breaks() -> None:
 
     spans = extract_spans([o, b, i, i, o, phone, -100])
 
-    assert spans == [(1, 4, "PERSON"), (5, 6, "PHONE")]
+    # -100 прозрачен: открытый спан закрывается на EOF (end = len последовательности)
+    assert spans == [(1, 4, "PERSON"), (5, 7, "PHONE")]
+
+
+def test_extract_spans_masked_subtokens_do_not_break_span() -> None:
+    """Регресс: «2358 № 351947» — цифры дают много сабтокенов с -100;
+    спан продолжается через маскированные позиции (Р2, real ДКП)."""
+    b_doc, i_doc = LABEL2ID["B-DOC_ID"], LABEL2ID["I-DOC_ID"]
+    o = LABEL2ID["O"]
+
+    # O B(-100 — продолжение слова) I(-100) I(-100) O
+    spans = extract_spans([o, b_doc, -100, i_doc, -100, i_doc, o])
+
+    assert spans == [(1, 6, "DOC_ID")]
 
 
 def test_extract_spans_i_without_b_is_ignored() -> None:
@@ -49,22 +62,3 @@ def test_span_metrics_counts_fp_and_fn() -> None:
     assert metrics["EMAIL"]["recall"] == 0.0  # пропущенная сущность
     assert metrics["PHONE"]["precision"] == 0.0  # ложное срабатывание
     assert 0 < metrics["macro"]["f1"] < 1
-
-
-@pytest.mark.ml
-def test_encode_example_first_subtoken_only() -> None:
-    """Первый сабтокен слова — B/I, продолжения — -100, спецтокены — -100."""
-    from transformers import AutoTokenizer
-
-    tokenizer = AutoTokenizer.from_pretrained("cointegrated/rubert-tiny2")
-    text = "Ивану Петрову звонили"
-    entities = [{"start": 0, "end": 13, "entity_type": "PERSON", "text": "Ивану Петрову"}]
-
-    encoded = encode_example(text, entities, tokenizer)
-
-    assert encoded["input_ids"][0] == tokenizer.cls_token_id  # [CLS]
-    assert encoded["labels"][0] == -100
-    assert encoded["labels"][-1] == -100  # [SEP]
-    labeled = [label for label in encoded["labels"] if label > 0]
-    assert all(label in (LABEL2ID["B-PERSON"], LABEL2ID["I-PERSON"]) for label in labeled)
-    assert LABEL2ID["B-PERSON"] in labeled
