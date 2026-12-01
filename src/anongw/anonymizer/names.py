@@ -19,8 +19,11 @@ _DATA_DIR = Path(__file__).parent / "data"
 
 
 def _load(name: str) -> frozenset[str]:
+    """Словарь в ё→е-нормализованном виде: леммы pymorphy отдают «черный», «дьяк»."""
     text = (_DATA_DIR / name).read_text(encoding="utf-8")
-    return frozenset(line.strip() for line in text.splitlines() if line.strip())
+    return frozenset(
+        line.strip().lower().replace("ё", "е") for line in text.splitlines() if line.strip()
+    )
 
 
 _FIRST_NAMES = _load("first_names.txt")
@@ -40,15 +43,36 @@ def _analyzer() -> pymorphy3.MorphAnalyzer:
 
 @lru_cache(maxsize=4096)
 def lemma(word: str) -> str:
-    """Лемма слова в нижнем регистре (кэш: морфология не быстрая)."""
+    """Лемма слова: нижний регистр + ё→е (кэш: морфология не быстрая).
+
+    Если среди разборов есть известный словарю вариант — берём его: pymorphy
+    может выбрать омоним («Анне»→«анне», «Юлию»→«юлий» вместо «анна»/«юлия»).
+    """
     parses = _analyzer().parse(word)
-    return parses[0].normal_form.lower() if parses else word.lower()
+    if not parses:
+        return word.lower().replace("ё", "е")
+    for parse in parses:
+        candidate = parse.normal_form.lower().replace("ё", "е")
+        if candidate in _FIRST_NAMES or candidate in _SURNAMES:
+            return candidate
+    return parses[0].normal_form.lower().replace("ё", "е")
+
+
+_PATRONYMIC_SUFFIXES = ("ович", "евич", "ьевич", "овна", "евна", "ична", "нична")
+
+
+def _is_patronymic(word: str) -> bool:
+    """Отчество без словаря: стандартные суффиксы («Иванович», «Сергеевна»)."""
+    return word.lower().endswith(_PATRONYMIC_SUFFIXES)
 
 
 def detect_persons(text: str) -> list[Span]:
     """Пары соседних слов с заглавной. Идём по всем парам, а не по непересекающимся
     матчам: иначе капитализованное слово перед парой («Встречайте Анну Смирнову»)
     съест вторую половину настоящей пары.
+
+    Полное ФИО (пара + отчество) склеивается в один спан: в реальных документах
+    («Сидоров Михаил Иванович») иначе отчество остаётся в тексте.
     """
     words = [(m.group(0), m.start(), m.end()) for m in _CAP_WORD_RE.finditer(text)]
     spans: list[Span] = []
@@ -61,5 +85,19 @@ def detect_persons(text: str) -> list[Span]:
         if (lemma_first in _FIRST_NAMES and lemma_second in _SURNAMES) or (
             lemma_first in _SURNAMES and lemma_second in _FIRST_NAMES
         ):
+            # Третье слово-отчество: «Сидоров Михаил Иванович» → один спан
+            next_position = _next_word(words, end)
+            if next_position is not None:
+                third, third_start, third_end = next_position
+                if third_start == end + 1 and _is_patronymic(third):
+                    spans.append(Span(start, third_end, EntityType.PERSON, text[start:third_end]))
+                    continue
             spans.append(Span(start, end, EntityType.PERSON, text[start:end]))
     return spans
+
+
+def _next_word(words: list[tuple[str, int, int]], after_end: int) -> tuple[str, int, int] | None:
+    for word in words:
+        if word[1] > after_end:
+            return word
+    return None

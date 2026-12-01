@@ -18,7 +18,11 @@ _PHONE_RE = re.compile(
     r"(?:[-\s(]{0,2}\d{3}[-\s)]{0,2})"
     r"\d{3}[-\s]?\d{2}[-\s]?\d{2}(?!\d)"
 )
-_EMAIL_RE = re.compile(r"(?<![\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?![\w.-])")
+# Хвост: (?!\w) — точка-конец предложения после адреса не мешает матчу
+# («...на ivan@example.com.»), а «com.ru» жадно съедается доменной частью
+# Городской телефон с кодом в скобках: (4812) 92-51-51, (495) 123-45-67
+_PHONE_CITY_RE = re.compile(r"(?<!\d)\(\d{3,6}\)[\s-]*\d{2,4}[\s-]\d{2}[\s-]\d{2}(?!\d)")
+_EMAIL_RE = re.compile(r"(?<![\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?!\w)")
 _PASSPORT_RE = re.compile(r"(?<!\d)\d{4}\s\d{6}(?!\d)")
 _SNILS_RE = re.compile(r"(?<!\d)\d{3}-\d{3}-\d{3}\s\d{2}(?!\d)")
 _INN_10_RE = re.compile(r"(?<!\d)\d{10}(?!\d)")
@@ -31,13 +35,34 @@ _CARD_GROUPED_RE = re.compile(r"(?<!\d)(?:\d{4}[ -]){3}\d{4}(?:[ -]\d{3})?(?!\d)
 # Счёт: 20 цифр сами по себе неоднозначны, детектим только с контекстным словом
 _ACCOUNT_RE = re.compile(r"сч[её]т\w*\s*(?:№|N|#)?\s*(\d{20})(?!\d)", re.IGNORECASE)
 
-# Адрес: канонические сегменты с сокращениями; хотя бы город или улица
-_CITY_SEG = r"(?:г|гор(?:од)?)\.?\s*[А-ЯЁ][а-яё-]+"
-_STREET_SEG = r"(?:ул|улица|пр-т|проспект|пер|переулок|ш|шоссе)\.?\s*[А-ЯЁ][а-яё-]+"
+# Адрес: канонические сегменты с сокращениями; хотя бы город или улица.
+# После «г.» только горизонтальные пробелы — иначе «2017   г.\n\nМы» даёт FP
+_CITY_SEG = r"(?:г|гор(?:од)?)\.?[ \t]*[А-ЯЁ][а-яё-]+"
+_STREET_SEG = r"(?:ул|улица|пр-т|пр|проспект|пер|переулок|ш|шоссе)\.?[ \t]*[А-ЯЁ][а-яё-]+"
 _HOUSE_SEG = r"д(?:ом)?\.?\s*\d+(?:\s*(?:к|корп|стр)\.?\s*\w+)?"
 _FLAT_SEG = r"кв(?:артира)?\.?\s*\d+"
-_TAIL = rf"(?:\s*,\s*{_HOUSE_SEG})?(?:\s*,\s*{_FLAT_SEG})?"
+_TAIL = rf"(?:[ \t]*,?[ \t]*{_HOUSE_SEG})?(?:[ \t]*,?[ \t]*{_FLAT_SEG})?"
+_ADDRESS_CITY_BARE_RE = re.compile(
+    rf"(?:по адресу|адрес)[ \t]+([А-ЯЁ][а-яё-]+(?:\s*,\s*{_STREET_SEG})?{_TAIL}?)"
+)
+_ADDRESS_CONTEXT_RE = re.compile(
+    rf"(?:по адресу|адрес[:\s])[ \t]*({_CITY_SEG}(?:\s*,\s*{_STREET_SEG})?{_TAIL})",
+)
+_STREET_INV_RE = re.compile(
+    rf"[А-ЯЁ][а-яё-]+[ \t]+(?:ул|пр|пр-т|проспект|пер)\.?[ \t]*"
+    rf"{_HOUSE_SEG}(?:[ \t]*,?[ \t]*{_FLAT_SEG})?"
+)
 _ADDRESS_RE = re.compile(rf"{_CITY_SEG}(?:\s*,\s*{_STREET_SEG})?{_TAIL}|{_STREET_SEG}{_TAIL}")
+
+# Паспорт/ПТС/СТС с разделителем «№» (реальные ДКП): «6505 № 123456»,
+# «66 ХЕ № 123456», «66 АА № 654321». Серия 2–4 цифры (+ до 2 букв) обязательна,
+# иначе «заказ №123456» ложно срабатывает
+# Паспорт/ПТС/СТС с двухчастной серией и префиксом: «66 02 №670101», «серия ТС 67 №836488»
+_PASSPORT_NO2_RE = re.compile(
+    r"(?<!\d)(?:[А-ЯЁ]{0,3}[ \t-]*)?\d{1,4}(?:[ \t-]*\d{2})?[ \t-]*"
+    r"[А-ЯЁ]{0,3}[ \t-]*№\s*\d{6,7}(?!\d)"
+)
+_PASSPORT_NO_RE = re.compile(r"(?<!\d)\d{1,4}[ \t-]*[А-ЯЁ]{0,2}[ \t-]*№\s*\d{6}(?!\d)")
 
 
 def _digits(value: str) -> list[int]:
@@ -78,20 +103,33 @@ def _snils_valid(digits: list[int]) -> bool:
     return control == digits[9] * 10 + digits[10]
 
 
-def _spans(text: str, pattern: re.Pattern[str], entity_type: EntityType) -> list[Span]:
+def _spans(
+    text: str, pattern: re.Pattern[str], entity_type: EntityType, group: int = 0
+) -> list[Span]:
     return [
-        Span(match.start(), match.end(), entity_type, match.group(0))
+        Span(match.start(group), match.end(group), entity_type, match.group(group))
         for match in pattern.finditer(text)
     ]
 
 
-def _resolve_overlaps(spans: list[Span]) -> list[Span]:
-    """Пересекающиеся спаны: остаётся более длинный (email содержит «телефон» и т.п.)."""
+def _resolve_overlaps(text: str, spans: list[Span]) -> list[Span]:
+    """Пересекающиеся спаны одного типа объединяются в союз (min start, max end):
+    терять ни один фрагмент ПДн нельзя, а «оставить более длинный» рвал хвосты
+    (адрес контекста «Москва, ул. Тверская д. 1» + улица с квартирой «… кв. 5»).
+    Разные типы не смешиваются — смешение уже отсечено приоритетами выше."""
     accepted: list[Span] = []
-    for span in sorted(spans, key=lambda s: s.start):
+    for span in sorted(spans, key=lambda s: (s.start, -s.end)):
         if accepted and span.start < accepted[-1].end:
             previous = accepted[-1]
-            if len(span.text) > len(previous.text):
+            if span.entity_type == previous.entity_type:
+                # Один тип — союз (min start, max end): не терять фрагменты ПДн
+                union_start = min(previous.start, span.start)
+                union_end = max(previous.end, span.end)
+                accepted[-1] = Span(
+                    union_start, union_end, previous.entity_type, text[union_start:union_end]
+                )
+            # Разные типы: остаётся более длинный (email поверх «телефона» внутри)
+            elif len(span.text) > len(previous.text):
                 accepted[-1] = span
             continue
         accepted.append(span)
@@ -107,6 +145,10 @@ def detect_strict(text: str) -> list[Span]:
         if _snils_valid(_digits(span.text)):
             found.append(span)
     found += _spans(text, _PASSPORT_RE, EntityType.DOC_ID)
+    found += _spans(text, _PASSPORT_NO_RE, EntityType.DOC_ID)  # «6505 № 123456», «66 ХЕ № 123456»
+    found += _spans(
+        text, _PASSPORT_NO2_RE, EntityType.DOC_ID
+    )  # «66 02 №670101», «серия ТС 67 №836488»
 
     for span in _spans(text, _INN_12_RE, EntityType.DOC_ID):
         if _inn12_valid(_digits(span.text)):
@@ -126,23 +168,33 @@ def detect_strict(text: str) -> list[Span]:
         found.append(Span(start, end, EntityType.DOC_ID, match.group(1)))
 
     found += _spans(text, _PHONE_RE, EntityType.PHONE)
+    found += _spans(text, _PHONE_CITY_RE, EntityType.PHONE)  # городские с кодом в скобках
 
-    return _resolve_overlaps(found)
+    return _resolve_overlaps(text, found)
 
 
 def detect_addresses(text: str) -> list[Span]:
     """Только адресные паттерны (без словаря персон) — для гибрида."""
-    return _resolve_overlaps(_spans(text, _ADDRESS_RE, EntityType.ADDRESS))
+    spans = (
+        _spans(text, _ADDRESS_RE, EntityType.ADDRESS)
+        + _spans(text, _ADDRESS_CONTEXT_RE, EntityType.ADDRESS, group=1)
+        + _spans(text, _ADDRESS_CITY_BARE_RE, EntityType.ADDRESS, group=1)
+        + _spans(text, _STREET_INV_RE, EntityType.ADDRESS)
+    )
+    merged = _resolve_overlaps(text, spans)
+    return [Span(s.start, s.end, s.entity_type, text[s.start : s.end]) for s in merged]
 
 
 def detect(text: str) -> list[Span]:
     """Полный rule-конвейер: строгие форматы + адреса + персоны (словарь).
 
-    Порядок добавления задаёт приоритет при пересечениях (строгие форматы
-    сильнее адресов, адреса — сильнее персон). Модель подключается в неделе 6
-    и занимает место между адресами и словарём.
+    ВНИМАНИЕ: словарная детекция персон — fallback без модели (CI/офлайн);
+    в проде персоны определяет обученная модель (HybridAnonymizer).
     """
     found = detect_strict(text)
     found += _spans(text, _ADDRESS_RE, EntityType.ADDRESS)
+    found += _spans(text, _ADDRESS_CONTEXT_RE, EntityType.ADDRESS, group=1)
+    found += _spans(text, _ADDRESS_CITY_BARE_RE, EntityType.ADDRESS, group=1)
+    found += _spans(text, _STREET_INV_RE, EntityType.ADDRESS)
     found += detect_persons(text)
-    return _resolve_overlaps(found)
+    return _resolve_overlaps(text, found)

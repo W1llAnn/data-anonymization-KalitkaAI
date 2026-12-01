@@ -14,13 +14,20 @@ Span = tuple[int, int, str]  # (начало, конец, тип) в токен�
 
 
 def extract_spans(label_ids: Iterable[int]) -> list[Span]:
-    """Собирает спаны из последовательности id меток (-100 и O разрываются)."""
+    """Собирает спаны из последовательности id меток.
+
+    -100 (маскированные сабтокены-продолжения, спецтокены) — прозрачны:
+    НЕ закрывают открытый спан. Иначе сущности с многосабточными словами
+    (цифры паспортов, «№») крошатся на куски и метрики обрушаются.
+    """
     ids = list(label_ids)
     spans: list[Span] = []
     start: int | None = None
     etype: str | None = None
     for position, label_id in enumerate(ids):
-        tag = ID2LABEL.get(label_id, "O") if label_id >= 0 else "O"
+        if label_id == -100:
+            continue
+        tag = ID2LABEL.get(label_id, "O")
         if tag.startswith("B-"):
             if start is not None and etype is not None:
                 spans.append((start, position, etype))
