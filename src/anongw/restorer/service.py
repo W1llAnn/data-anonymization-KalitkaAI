@@ -1,4 +1,4 @@
-"""Обратная подстановка маркеров (каркас недели 1)."""
+"""Обратная подстановка маркеров."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import re
 
 from anongw.contracts import MappingStore, Marker
 
-_MARKER_RE = re.compile(r"\b((?:PERSON|PHONE|EMAIL|ADDRESS|DOC_ID)_\d+)\b")
+MARKER_RE = re.compile(r"\b((?:PERSON|PHONE|EMAIL|ADDRESS|DOC_ID)_\d+)\b")
 
 
 class MappingRestorer:
@@ -22,7 +22,7 @@ class MappingRestorer:
     async def restore(self, text: str, *, user_id: str, context_id: str) -> str:
         parts: list[str] = []
         pos = 0
-        for match in _MARKER_RE.finditer(text):
+        for match in MARKER_RE.finditer(text):
             parts.append(text[pos : match.start()])
             marker: Marker | None = await self._store.get(user_id, context_id, match.group(1))
             parts.append(marker.original_value if marker is not None else match.group(0))

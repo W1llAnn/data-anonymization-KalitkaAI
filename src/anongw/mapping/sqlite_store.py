@@ -85,6 +85,18 @@ class SqliteMappingStore:
             ).fetchone()
         return self._marker_of(row) if row is not None else None
 
+    async def list_context(self, user_id: str, context_id: str) -> list[Marker]:
+        """Все живые маркеры контекста — для консистентности частичных повторов."""
+        query = (
+            f"SELECT {_COLUMNS} FROM mappings "
+            "WHERE user_id = ? AND context_id = ? AND expires_at > ?"
+        )
+        with self._lock:
+            rows = self._conn.execute(
+                query, (user_id, context_id, _utcnow().isoformat())
+            ).fetchall()
+        return [self._marker_of(row) for row in rows]
+
     async def find_contexts_by_values(
         self, user_id: str, normalized_values: list[str]
     ) -> dict[str, int]:
@@ -105,6 +117,24 @@ class SqliteMappingStore:
         with self._lock:
             rows = self._conn.execute(query, params).fetchall()
         return {row["context_id"]: int(row["hits"]) for row in rows}
+
+    async def find_contexts_by_markers(
+        self, user_id: str, markers: list[str]
+    ) -> list[tuple[str, int]]:
+        """Контексты по маркерам из истории клиента (restore-режим, ТЗ п.6)."""
+        if not markers:
+            return []
+        placeholders = ",".join("?" for _ in markers)
+        query = (
+            "SELECT context_id, COUNT(DISTINCT marker) AS hits "
+            "FROM mappings "
+            f"WHERE user_id = ? AND marker IN ({placeholders}) AND expires_at > ? "
+            "GROUP BY context_id"
+        )
+        params: list[str] = [user_id, *markers, _utcnow().isoformat()]
+        with self._lock:
+            rows = self._conn.execute(query, params).fetchall()
+        return [(row["context_id"], int(row["hits"])) for row in rows]
 
     async def latest_created_at(self, user_id: str, context_id: str) -> str | None:
         """Последняя активность контекста — тай-брейк resolve_context."""
