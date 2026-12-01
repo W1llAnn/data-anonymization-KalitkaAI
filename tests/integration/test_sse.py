@@ -77,11 +77,12 @@ async def test_stream_completed_consistent_with_deltas(service_client: AsyncClie
     assert deltas == completed_text == text
 
 
-async def test_stream_with_restore_not_implemented_yet(service_client: AsyncClient) -> None:
+async def test_stream_with_restore_works(service_client: AsyncClient) -> None:
+    """С финального спринта (Р5) stream+restore реализован — подробности в test_sse_restore.py."""
     response = await service_client.post(
         "/v1/responses",
         json={"model": "mock-echo", "input": "текст", "stream": True},
         headers={"x-anongw-restore": "true"},
     )
-    assert response.status_code == 501
-    assert "неделя 6" in response.json()["error"]["message"]
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")

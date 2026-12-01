@@ -23,3 +23,10 @@ class Settings(BaseSettings):
 
     # Ограничение размера inline-файлов (МБ)
     max_file_mb: int = Field(default=10, gt=0)
+
+    # Локальная BIO-модель (Р2): пусто — только правила; путь к чекпойнту — гибрид
+    ner_model_path: str = ""
+    ner_threshold: float = Field(default=0.7, ge=0.0, le=1.0)
+
+    # Потоковая подстановка (Р5): предел буфера на разделённые маркеры
+    restore_stream_buffer_max: int = Field(default=1024, gt=0)

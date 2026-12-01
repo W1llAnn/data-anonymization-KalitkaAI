@@ -55,7 +55,7 @@ class MessageItem(BaseModel):
 
 
 class FunctionTool(BaseModel):
-    """Определение тестовой функции (цикл function calling — неделя 5)."""
+    """Определение функции — единственный поддерживаемый тип инструментов (ТЗ п.6)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -65,6 +65,36 @@ class FunctionTool(BaseModel):
     parameters: dict[str, Any] | None = None
 
 
+class FunctionCallInputItem(BaseModel):
+    """Вызов функции в истории (клиент возвращает его в следующем запросе).
+
+    id/call_id/name сохраняются как есть; arguments — JSON-строка, ПДн внутри
+    обрабатываются конвейером с сохранением структуры (ТЗ п.6).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["function_call"]
+    id: str
+    call_id: str
+    name: str
+    arguments: str
+    status: Literal["in_progress", "completed", "failed"] | None = None
+
+
+class FunctionCallOutputItem(BaseModel):
+    """Результат выполнения функции от клиента: текст анонимизируется конвейером."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["function_call_output"]
+    call_id: str
+    output: str
+
+
+InputItem = MessageItem | FunctionCallInputItem | FunctionCallOutputItem
+
+
 class ResponsesApiRequest(BaseModel):
     """Тело POST /v1/responses в пределах проверенного профиля."""
 
@@ -72,12 +102,12 @@ class ResponsesApiRequest(BaseModel):
 
     model: str
     instructions: str | None = None
-    input: str | list[MessageItem]
+    input: str | list[InputItem]
     tools: list[FunctionTool] | None = None
 
     @field_validator("input")
     @classmethod
-    def _reject_empty_input(cls, value: str | list[MessageItem]) -> str | list[MessageItem]:
+    def _reject_empty_input(cls, value: str | list[InputItem]) -> str | list[InputItem]:
         if isinstance(value, str) and not value.strip():
             raise ValueError("input не должен быть пустой строкой")
         if isinstance(value, list) and not value:
