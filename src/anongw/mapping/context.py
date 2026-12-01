@@ -19,6 +19,10 @@ class ContextResolverStore(Protocol):
         self, user_id: str, normalized_values: list[str]
     ) -> dict[str, int]: ...
 
+    async def find_contexts_by_markers(
+        self, user_id: str, markers: list[str]
+    ) -> list[tuple[str, int]]: ...
+
     async def latest_created_at(self, user_id: str, context_id: str) -> str | None: ...
 
 
@@ -29,15 +33,28 @@ class MarkerNumberingStore(Protocol):
         self, user_id: str, context_id: str, normalized_value: str
     ) -> Marker | None: ...
 
+    async def list_context(self, user_id: str, context_id: str) -> list[Marker]: ...
+
     async def put(self, user_id: str, context_id: str, marker: Marker) -> None: ...
 
     async def next_marker_number(self, user_id: str, context_id: str, entity_type: str) -> int: ...
 
 
 async def resolve_context(
-    store: ContextResolverStore, user_id: str, normalized_values: list[str]
+    store: ContextResolverStore,
+    user_id: str,
+    normalized_values: list[str],
+    markers: list[str] | None = None,
 ) -> str:
+    """Контекст по сигналам истории: значения ПДн и маркеры из прошлого ответа.
+
+    Маркеры — равноправный сигнал: клиент в restore-режиме шлёт историю с
+    маркерами (ТЗ п.6), и они указывают на тот же контекст, что и значения.
+    """
     candidates = await store.find_contexts_by_values(user_id, normalized_values)
+    if markers:
+        for context_id, hits in await store.find_contexts_by_markers(user_id, markers):
+            candidates[context_id] = candidates.get(context_id, 0) + hits
     if not candidates:
         return uuid.uuid4().hex
 

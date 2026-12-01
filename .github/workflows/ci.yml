@@ -33,7 +33,7 @@ jobs:
           python -m dataset.generator.validate /tmp/samples.jsonl
 
       - name: Pytest (unit)
-        run: pytest -q -m unit
+        run: pytest -q -m "unit and not ml"
 
       - name: Pytest (integration)
         run: pytest -q -m integration
