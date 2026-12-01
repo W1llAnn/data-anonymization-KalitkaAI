@@ -43,6 +43,9 @@ async def _ttl_cleanup_loop(store: MappingStore, interval_seconds: int) -> None:
 
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    from anongw.logging_sanitizer import install_root_scrubber
+
+    install_root_scrubber()  # ПДн не проходят в логи ни при каком сообщении
     task = asyncio.create_task(
         _ttl_cleanup_loop(app.state.mapping_store, app.state.settings.cleanup_interval_seconds)
     )
@@ -62,7 +65,18 @@ def create_app() -> FastAPI:
     mapping_store = SqliteMappingStore(settings.mapping_db_path, settings.mapping_ttl_hours)
     app.state.settings = settings
     app.state.mapping_store = mapping_store
-    app.state.anonymizer = PersistentAnonymizer(mapping_store)
+    if settings.ner_model_path:
+        # Гибрид: правила + локальная BIO-модель (ТЗ п.1, комбинированный метод)
+        from anongw.anonymizer.hybrid import HybridAnonymizer
+        from anongw.anonymizer.ner_model import NerModel
+
+        app.state.anonymizer = HybridAnonymizer(
+            mapping_store,
+            NerModel(settings.ner_model_path, settings.ner_threshold),
+        )
+        _logger.info("Гибридная анонимизация: модель %s", settings.ner_model_path)
+    else:
+        app.state.anonymizer = PersistentAnonymizer(mapping_store)
     app.state.restorer = MappingRestorer(mapping_store)
     app.state.extractor = TxtDocxFileExtractor(settings)
     app.state.upstream = HttpxUpstreamClient(settings)
