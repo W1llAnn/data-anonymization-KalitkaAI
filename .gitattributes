@@ -1,6 +1,5 @@
 # Единые переводы строк для всех ОС
 * text=auto eol=lf
-
 # Бинарные файлы не нормализуем
 *.png binary
 *.jpg binary
@@ -8,3 +7,4 @@
 *.pdf binary
 *.docx binary
 *.db binary
+*.safetensors filter=lfs diff=lfs merge=lfs -text

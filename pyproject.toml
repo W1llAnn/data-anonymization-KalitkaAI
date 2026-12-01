@@ -64,5 +64,5 @@ warn_redundant_casts = true
 warn_unused_ignores = true
 
 [[tool.mypy.overrides]]
-module = ["docx", "pymorphy3"]
+module = ["docx", "pymorphy3", "torch", "transformers"]
 ignore_missing_imports = true

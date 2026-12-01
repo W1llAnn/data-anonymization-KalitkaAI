@@ -130,6 +130,11 @@ def detect_strict(text: str) -> list[Span]:
     return _resolve_overlaps(found)
 
 
+def detect_addresses(text: str) -> list[Span]:
+    """Только адресные паттерны (без словаря персон) — для гибрида."""
+    return _resolve_overlaps(_spans(text, _ADDRESS_RE, EntityType.ADDRESS))
+
+
 def detect(text: str) -> list[Span]:
     """Полный rule-конвейер: строгие форматы + адреса + персоны (словарь).
 
