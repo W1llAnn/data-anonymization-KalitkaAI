@@ -13,6 +13,7 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass
 
+from dataset.generator.names_wide import person_forms
 from dataset.generator.pii_gen import (
     generate_account,
     generate_card,
@@ -21,7 +22,7 @@ from dataset.generator.pii_gen import (
     generate_passport,
     generate_snils,
 )
-from dataset.generator.pools import CITIES, DOMAINS, EMAIL_LOCALS, NAME_FORMS, STREETS
+from dataset.generator.pools import CITIES, DOMAINS, EMAIL_LOCALS, STREETS
 from dataset.generator.render import EntitySpan, Slot, render_parts
 
 
@@ -53,7 +54,7 @@ def _address(rng: random.Random) -> str:
 
 
 def build_letter(rng: random.Random, index: int) -> Example:
-    person = rng.choice(NAME_FORMS)
+    person = person_forms(rng)
     variant = rng.random()
     parts: list[str | Slot]
     template: str
@@ -153,7 +154,7 @@ def build_letter(rng: random.Random, index: int) -> Example:
 
 
 def build_document(rng: random.Random, index: int) -> Example:
-    person = rng.choice(NAME_FORMS)
+    person = person_forms(rng)
     parts: list[str | Slot]
     template: str
 
@@ -220,7 +221,7 @@ def build_document(rng: random.Random, index: int) -> Example:
 
 
 def build_interview(rng: random.Random, index: int) -> Example:
-    person = rng.choice(NAME_FORMS)
+    person = person_forms(rng)
     parts: list[str | Slot]
     template: str
 
@@ -282,7 +283,49 @@ def build_interview(rng: random.Random, index: int) -> Example:
     return Example(f"ex_{index:04d}", "interview", template, text, tuple(spans))
 
 
-BUILDERS: list = [build_letter, build_document, build_interview]
+def build_contract(rng: random.Random, index: int) -> Example:
+    """Договор купли-продажи (по мотивам реальных ДКП): полное ФИО с отчеством,
+    паспорт с «№», ПТС/СТС с буквенной серией, адреса, суммы-ловушки.
+    VIN и госномер — транспортные идентификаторы вне 5 типов ТЗ: не размечены.
+    """
+    seller = person_forms(rng)
+    buyer = person_forms(rng)
+    series = rng.choice(["ХЕ", "АА", "МЕ", "ОР"])
+    seller_doc = f"{rng.randint(10, 99)} {series} № {rng.randint(100000, 999999)}"
+    stc_series = rng.choice(["ХЕ", "АА", "МЕ", "ОР"])
+    stc = f"{rng.randint(10, 99)} {stc_series} № {rng.randint(100000, 999999)}"
+    parts: list[str | Slot] = [
+        "Договор купли-продажи автомобиля\n\n",
+        "Мы, Продавец ",
+        Slot("PERSON", seller["nom"], "e1"),
+        ",\nдата рождения ",
+        f"{rng.randint(1, 28):02d}.{rng.randint(1, 12):02d}.{rng.randint(1955, 2000)}",
+        ", проживающий по адресу ",
+        Slot("ADDRESS", _address(rng), "e2"),
+        ",\nпаспорт:серии ",
+        Slot("DOC_ID", f"{rng.randint(1000, 9999)} № {rng.randint(100000, 999999)}", "e3"),
+        "\nи Покупатель ",
+        Slot("PERSON", buyer["nom"], "e4"),
+        ",\nдата рождения ",
+        f"{rng.randint(1, 28):02d}.{rng.randint(1, 12):02d}.{rng.randint(1955, 2000)}",
+        ", проживающий по адресу ",
+        Slot("ADDRESS", _address(rng), "e5"),
+        ".\n\n",
+        f"Регистрационный знак А {rng.randint(100, 999)} АА {rng.randint(1, 99)}, "
+        f"VIN X{rng.choice('WOT')}{rng.randint(1000000000, 9999999999)}{rng.choice('ABCDEFGH')}. ",
+        "Транспортное средство принадлежит Продавцу на основании паспорта транспортного "
+        "средства серии ",
+        Slot("DOC_ID", seller_doc, "e6"),
+        " и свидетельства о регистрации серии ",
+        Slot("DOC_ID", stc, "e7"),
+        f".\n\nЗа проданный автомобиль Продавцу денны в сумме {rng.randint(50, 900)} 000 р. ",
+        "Договор составлен в трех экземплярах.",
+    ]
+    text, spans = render_parts(parts)
+    return Example(f"ex_{index:04d}", "contract", "contract_dkp", text, tuple(spans))
+
+
+BUILDERS: list = [build_letter, build_document, build_interview, build_contract]
 
 
 def build_example(rng: random.Random, index: int) -> Example:
@@ -296,7 +339,7 @@ def build_example(rng: random.Random, index: int) -> Example:
 
 def build_control_letter(rng: random.Random, index: int) -> Example:
     """Контрольное письмо-подтверждение: имя в дательном, телефон, ловушка-заказ."""
-    person = rng.choice(NAME_FORMS)
+    person = person_forms(rng)
     parts = [
         "Подтверждение №",
         str(rng.randint(100, 999)),
@@ -307,6 +350,11 @@ def build_control_letter(rng: random.Random, index: int) -> Example:
         "Менеджер свяжется с вами по номеру ",
         Slot("PHONE", _phone(rng), "e2"),
         ".\n\n",
+        "Электронная копия и чек будут отправлены на ",
+        Slot("EMAIL", _email(rng), "e3"),
+        ". Для получения заказа предъявите паспорт ",
+        Slot("DOC_ID", generate_passport(rng), "e4"),
+        ".\n\n",
         "Служба доставки",
     ]
     text, spans = render_parts(parts)
@@ -315,7 +363,7 @@ def build_control_letter(rng: random.Random, index: int) -> Example:
 
 def build_control_document(rng: random.Random, index: int) -> Example:
     """Контрольная доверенность: имя дважды, валидный паспорт, адрес."""
-    person = rng.choice(NAME_FORMS)
+    person = person_forms(rng)
     parts = [
         "ДОВЕРЕННОСТЬ\n\n",
         "Я, ",
@@ -336,7 +384,7 @@ def build_control_document(rng: random.Random, index: int) -> Example:
 
 def build_control_interview(rng: random.Random, index: int) -> Example:
     """Контрольное интервью: имя в винительном, город-адрес, телефон."""
-    person = rng.choice(NAME_FORMS)
+    person = person_forms(rng)
     parts = [
         "Корреспондент встретился с ",
         Slot("PERSON", person["acc"], "e1"),
@@ -346,6 +394,11 @@ def build_control_interview(rng: random.Random, index: int) -> Example:
         "?\n— Пять лет.\n\n",
         "— Телефон для читателей: ",
         Slot("PHONE", _phone(rng), "e3"),
+        ".\n\n",
+        "Гонорар перечислим на карту ",
+        Slot("DOC_ID", generate_card(rng, grouped=rng.random() < 0.5), "e4"),
+        ", вопросы по тексту интервью — на ",
+        Slot("EMAIL", _email(rng), "e5"),
         ".",
     ]
     text, spans = render_parts(parts)
