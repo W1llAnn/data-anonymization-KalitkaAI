@@ -55,6 +55,26 @@ def _message_item(answer: str) -> dict[str, Any]:
     }
 
 
+def _has_function_call_output(payload: dict[str, Any]) -> bool:
+    """В истории клиента есть результат функции — цикл замкнулся."""
+    value = payload.get("input", [])
+    if not isinstance(value, list):
+        return False
+    return any(item.get("type") == "function_call_output" for item in value)
+
+
+def _fc_item() -> dict[str, Any]:
+    """Тестовый вызов функции: аргументы содержат маркер (модель видит только их)."""
+    return {
+        "id": "fc_1",
+        "type": "function_call",
+        "call_id": "call_1",
+        "name": "create_task",
+        "arguments": '{"title": "Позвонить PERSON_1", "priority": 1}',
+        "status": "completed",
+    }
+
+
 def create_app() -> FastAPI:
     app = FastAPI(title="mock-llm")
     recorded: list[dict[str, Any]] = []
@@ -83,7 +103,12 @@ def create_app() -> FastAPI:
             )
 
         input_text = _extract_input_text(payload)
-        answer = input_text if model == "mock-echo" else "MOCK: ответ заглушки"
+        if model == "mock-fc":
+            # Цикл function calling: первый ход — вызов функции, после
+            # function_call_output в истории — финальное сообщение
+            answer = "CYCLE_DONE" if _has_function_call_output(payload) else ""
+        else:
+            answer = input_text if model == "mock-echo" else "MOCK: ответ заглушки"
         response_id = f"resp_mock_{uuid.uuid4().hex[:12]}"
         created_at = int(time.time())
 
@@ -92,6 +117,17 @@ def create_app() -> FastAPI:
                 _event_stream(response_id, created_at, model, answer),
                 media_type="text/event-stream",
             )
+
+        if model == "mock-fc" and answer == "":
+            return {
+                "id": response_id,
+                "object": "response",
+                "created_at": created_at,
+                "status": "completed",
+                "model": model,
+                "output": [_fc_item()],
+                "usage": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
+            }
 
         return {
             "id": response_id,
@@ -111,7 +147,10 @@ def create_app() -> FastAPI:
             "model": model,
         }
         item = _message_item(answer)
-        yield _sse("response.created", {**base, "status": "in_progress", "output": []})
+        yield _sse(
+            "response.created",
+            {"type": "response.created", **base, "status": "in_progress", "output": []},
+        )
         yield _sse(
             "response.output_item.added",
             {"type": "response.output_item.added", "output_index": 0, "item": item},
@@ -129,6 +168,7 @@ def create_app() -> FastAPI:
         yield _sse(
             "response.completed",
             {
+                "type": "response.completed",
                 **base,
                 "status": "completed",
                 "output": [item],
