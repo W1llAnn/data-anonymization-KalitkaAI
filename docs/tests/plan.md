@@ -97,6 +97,28 @@
 | 29 | имя и метаданные файла не пересылаются | `test_file_pipeline.py::test_029_filename_and_metadata_not_leaked` |
 | 5 | SSE: порядок событий | `test_sse.py::test_005_stream_events_in_order` (+ дельты/согласованность рядом) |
 
+## Закрыто на неделе 5
+
+| № реестра | Проверка | Тест |
+|---|---|---|
+| 9 | разрыв upstream → корректное завершение потока | `test_sse_errors.py::test_009_upstream_failure_completes_stream_with_failed_event` (+ регресс: обычный поток и 502 вне стрима) |
+
+## Закрыто на финальном спринте
+
+| № реестра | Проверка | Тест / артефакт |
+|---|---|---|
+| 34 (дубль) | ПДн нет в запросе к модели | `test_e2e_m1.py`, `test_fc_cycle.py`, `test_sdk_protocol.py::test_sdk_notes_no_pii_upstream` |
+| 10 | работа через OpenAI SDK с изменённым `base_url` | `test_sdk_protocol.py` (non-stream, stream, 401, утечек нет); real-сценарий — `tests/real/test_real_model.py` (маркер `real`, запускается с ключами Kalitka: `pytest -m real`) |
+| 10 (замеры) | добавленная задержка p50/p95 и память | `eval/bench.py` → `docs/ml/benchmarks.md` (1/10/100 КБ, 30 запросов на точку, оборудование зафиксировано) |
+| 8 | отмена клиента завершает поток без зависания | `test_final_gaps.py::test_008_client_cancel_completes_without_hang` |
+| 17 | разные падежи имени → один маркер (e2e) | `test_final_gaps.py::test_017_same_person_different_cases_one_marker` (+ две персоны рядом) |
+| 18 | новый контекст → нумерация с начала | `test_final_gaps.py::test_018_new_context_restarts_numbering` |
+| — | демонстрация | `python -m demo.demo` (6 секций), [docs/demo.md](demo.md) |
+
+**Итог сверки (финальный спринт): реестр 37/37 закрыт.** Natasha (№базлайн Б)
+заменена в сравнении обученной C1 — готовый NER не устанавливался в среду;
+обоснование в [docs/ml/selection.md](../ml/selection.md).
+
 ## Требования к каждой проверке при реализации
 
 1. Известные ПДн фиксируются в тесте как константы; после прогона — их отсутствие
