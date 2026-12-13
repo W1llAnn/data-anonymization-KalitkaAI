@@ -96,5 +96,8 @@ dataset/train/bio/
 # Локальные заметки
 notes.md
 
+# Реальные тексты и эталон к ним (ТЗ: не входят в репозиторий)
+real_local/
+
 # Дампы SQL игнорируем, но DDL хранилища — часть кода
 !src/anongw/mapping/schema.sql

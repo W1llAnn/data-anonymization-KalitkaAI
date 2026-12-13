@@ -1,6 +1,6 @@
 """Локальная BIO-модель для конвейера (Р2, финальный спринт).
 
-Обёртка над чекпойнтом (models/rub-v1; обучение — docs/training.md);
+Обёртка над чекпойнтом (models/pii-v2; обучение — docs/training.md);
 torch/transformers импортируются лениво: сервис без ANONGW_NER_MODEL_PATH
 о них не знает вовсе. Спаны декодируются по первым сабтокенам слов — как
 в eval/predict.py; уверенность спана — средняя вероятность его токенов,
@@ -20,6 +20,7 @@ HybridAnonymizer (ANONGW_NER_SCOPE).
 from __future__ import annotations
 
 import inspect
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,6 +31,13 @@ from anongw.contracts import EntityType, Span, UnsupportedInputError
 _STRIDE = 64  # перекрытие соседних окон (в токенах текста)
 _BATCH = 8  # окон за один проход модели
 _FALLBACK_WINDOW = 512  # если в конфиге модели нет max_position_embeddings
+
+# Значение не начинается с пробела, тире или скобки и не заканчивается пробелом или знаком
+# («адрес: ул. Ленина, 5, доверяю» — запятая в спан не входит). Точка в конце остаётся
+# у инициалов: «Иванов И. И.»
+_LEADING = " \t\r\n\u00a0([«\"'—–-"
+_TRAILING = " \t\r\n\u00a0,.;:!?)]»\"'"
+_INITIAL_DOT = re.compile(r"[А-ЯЁA-Z]\.(?=[)\]»\"']*$)")
 
 _Window = tuple[int, int, bool, bool]  # начало, конец (в токенах), первое, последнее
 
@@ -48,6 +56,17 @@ class _Finding:
     @property
     def cut(self) -> bool:
         return self.cut_left or self.cut_right
+
+
+def _trimmed(text: str, start: int, end: int) -> tuple[int, int]:
+    """Границы значения без примыкающих пробелов и знаков, захваченных моделью."""
+    value = text[start:end]
+    left = len(value) - len(value.lstrip(_LEADING))
+    right = len(value.rstrip(_TRAILING))
+    dot = _INITIAL_DOT.search(value)
+    if dot:  # точка инициала остаётся, закрывающая скобка после неё — нет
+        right = dot.end()
+    return start + left, start + right
 
 
 def _close(
@@ -301,11 +320,13 @@ class NerModel:
                 continue
             accepted.append(finding)
 
-        built = (
-            self._build(text, item.entity_type, item.start, item.end, item.probs.values())
-            for item in accepted
-        )
-        return [span for span in built if span is not None]
+        spans: list[Span] = []
+        for item in accepted:
+            start, end = _trimmed(text, item.start, item.end)
+            span = self._build(text, item.entity_type, start, end, item.probs.values())
+            if span is not None:
+                spans.append(span)
+        return spans
 
     def _build(
         self,
@@ -315,7 +336,9 @@ class NerModel:
         end: int,
         span_probs: Iterable[float],
     ) -> Span | None:
-        """Спан ниже порога (средняя уверенность его токенов) не возвращается."""
+        """Спан ниже порога (средняя уверенность его токенов) не возвращается; пустой — тоже."""
+        if start >= end:
+            return None
         confidences = list(span_probs)
         if not confidences or sum(confidences) / len(confidences) < self._threshold:
             return None

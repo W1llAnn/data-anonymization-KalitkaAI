@@ -14,3 +14,6 @@ temp/
 docs/
 demo/
 eval/reports/
+# Настоящие тексты и ключи — вне контекста сборки
+real_local/
+.env

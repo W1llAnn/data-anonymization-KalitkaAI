@@ -59,7 +59,7 @@ def test_journal_entry_names_model_only_for_model_participants() -> None:
 
     result = {"metrics": {}, "leaks": 0, "overmasked_chars": 0}
     common = {
-        "model": Path("models/rub-v1"),
+        "model": Path("models/pii-v2"),
         "threshold": 0.7,
         "dataset": "control_final",
         "size": 120,
@@ -69,7 +69,7 @@ def test_journal_entry_names_model_only_for_model_participants() -> None:
     hybrid = journal_entry("hybrid(full)", result, **common)
     natasha = journal_entry("natasha", result, **common)
 
-    assert hybrid["model"] == "models\\rub-v1" or hybrid["model"] == "models/rub-v1"
+    assert hybrid["model"] == "models\\pii-v2" or hybrid["model"] == "models/pii-v2"
     assert hybrid["threshold"] == 0.7
     assert natasha["model"] == "natasha"
     assert "threshold" not in natasha
@@ -155,3 +155,127 @@ def test_render_table_explains_how_to_read_it() -> None:
     text = render(names_from_pool=False, clean_texts=5)
     assert "которым построен словарь правил" not in text
     assert "ложные срабатывания" not in text
+    assert "Ложные на чистых текстах" in text  # столбец есть в любой таблице
+
+
+def test_render_table_on_clean_set_counts_only_false_finds() -> None:
+    """Выборка без единой сущности: любая находка ложна, цели ТЗ — ноль находок."""
+    from eval.select import render_table
+
+    empty = {"macro": {"precision": 0.0, "recall": 0.0, "f1": 0.0}}
+    results = {
+        "rules": {"metrics": empty, "leaks": 0, "overmasked_chars": 0, "false_on_clean": 0},
+        "model": {"metrics": empty, "leaks": 0, "overmasked_chars": 1081, "false_on_clean": 80},
+    }
+    lines = render_table(
+        results,
+        dataset="control_clean",
+        source="control_clean.jsonl",
+        size=120,
+        entities=0,
+        notes=[],
+        clean_texts=120,
+    )
+    rows = [line for line in lines if line.startswith(("| rules ", "| model "))]
+
+    assert rows[0].startswith("| rules | — | — | — | 0 | 0 | 0 | — | — | — | ✅ ПРОЙДЕНЫ |")
+    assert rows[1].startswith("| model | — | — | — | 0 | 1081 | 80 | — | — | — | ❌ |")
+    assert "любая находка ложна" in "\n".join(lines)
+
+
+def test_journal_entry_on_clean_set() -> None:
+    from eval.select import journal_entry
+
+    common = {
+        "model": Path("models/pii-v2"),
+        "threshold": 0.7,
+        "dataset": "control_clean",
+        "size": 120,
+        "recorded_at": "2026-12-13T00:00:00+00:00",
+    }
+    quiet = {
+        "metrics": {},
+        "leaks": 0,
+        "overmasked_chars": 0,
+        "false_on_clean": 0,
+        "all_clean": True,
+    }
+    noisy = {
+        "metrics": {},
+        "leaks": 0,
+        "overmasked_chars": 1081,
+        "false_on_clean": 80,
+        "all_clean": True,
+    }
+
+    assert journal_entry("rules", quiet, **common)["meets_targets"] is True
+    noisy_entry = journal_entry("model", noisy, **common)
+    assert noisy_entry["meets_targets"] is False
+    assert noisy_entry["false_on_clean"] == 80
+
+
+def test_render_summary_marks_sets_that_miss_targets() -> None:
+    """Сводка «выборка × участник»: F1 и утечки; чистая выборка — число ложных находок."""
+    from eval.select import render_document, render_summary
+
+    perfect = {"macro": {"precision": 1.0, "recall": 1.0, "f1": 1.0}}
+    weak = {
+        "macro": {"precision": 0.6, "recall": 0.9, "f1": 0.7},
+        "PERSON": {"precision": 0.0, "recall": 0.0, "f1": 0.0, "support": 4},
+    }
+    empty = {"macro": {"precision": 0.0, "recall": 0.0, "f1": 0.0}}
+    annotated = {
+        "dataset": "control_a",
+        "source": "control_a.jsonl",
+        "size": 1,
+        "entities": 2,
+        "names_from_pool": False,
+        "clean_texts": 0,
+        "results": {
+            "model": {"metrics": perfect, "leaks": 0, "overmasked_chars": 0},
+            "rules": {"metrics": weak, "leaks": 4, "overmasked_chars": 0},
+        },
+    }
+    clean = {
+        "dataset": "control_b",
+        "source": "control_b.jsonl",
+        "size": 1,
+        "entities": 0,
+        "names_from_pool": False,
+        "clean_texts": 1,
+        "results": {
+            "model": {
+                "metrics": empty,
+                "leaks": 0,
+                "overmasked_chars": 0,
+                "false_on_clean": 0,
+                "all_clean": True,
+            },
+            "rules": {
+                "metrics": empty,
+                "leaks": 0,
+                "overmasked_chars": 45,
+                "false_on_clean": 3,
+                "all_clean": True,
+            },
+        },
+    }
+
+    rows = render_summary([annotated, clean])
+
+    assert rows[0] == "| Набор | Примеров | Сущностей | model | rules |"
+    assert rows[2] == "| `control_a` | 1 | 2 | 1.000 (0) | 0.700 (4) ❌ |"
+    assert rows[3] == "| `control_b` | 1 | 0 | 0 ложных | 3 ложных ❌ |"
+
+    document = "\n".join(render_document([annotated, clean], []))
+
+    # сводка, раздел на каждую выборку, метрики по типам и оговорки — по одному разу
+    for heading in ("## Сводка", "## control_a", "## control_b", "## Как читать таблицы"):
+        assert document.count(heading) == 1
+    assert document.count("## Детали по типам") == 2
+    assert "| model | — | — | — | 0 | 0 | 0 | — | — | — | ✅ ПРОЙДЕНЫ |" in document
+
+    # одна выборка — прежний отчёт в одну таблицу
+    single = "\n".join(render_document([annotated], []))
+    assert single.startswith("# Выбор финальной модели (ТЗ п.1, п.8)")
+    assert "## Сводка" not in single

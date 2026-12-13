@@ -48,7 +48,7 @@ def _overlaps(first: Span, second: Span) -> bool:
 
 
 def _glue(text: str, spans: list[Span]) -> list[Span]:
-    """Осколки одной сущности рядом («Иванова Мария» + «Сергеевна») склеиваем."""
+    """Осколки одной сущности рядом («Кузнецов Артём» + «Павлович») склеиваем."""
     merged: list[Span] = []
     for span in sorted(spans, key=lambda item: item.start):
         if merged and span.entity_type == merged[-1].entity_type:

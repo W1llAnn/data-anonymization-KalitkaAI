@@ -44,7 +44,7 @@ _LEFT_BOUNDARY = r"(?<![А-ЯЁа-яёA-Za-z])"
 _NAME = r"[А-ЯЁ][а-яё]+(?:-[А-ЯЁ]?[а-яё]+)*"
 # Составное название целиком: «Нижний Новгород», «Старый Оскол», «Сергиев Посад».
 # Второе слово с заглавной берём только после прилагательного из списка — иначе
-# за название читалось бы «г. Тверь Иванова»
+# за название читалось бы «г. Тверь Кузнецов»
 _COMPOUND_FIRST = (
     r"(?:(?:Бел|Больш|Верхн|Велик|Восточн|Горяч|Дальн|Западн|Красн|Лев|Мал|Минеральн|"
     r"Набережн|Нижн|Нов|Прав|Северн|Средн|Стар|Светл|Южн)"
@@ -68,8 +68,8 @@ _STREET_INV_RE = re.compile(
 )
 _ADDRESS_RE = re.compile(rf"{_CITY_SEG}(?:\s*,\s*{_STREET_SEG})?{_TAIL}|{_STREET_SEG}{_TAIL}")
 
-# Паспорт/ПТС/СТС с разделителем «№» (реальные ДКП): «6505 № 123456»,
-# «66 ХЕ № 123456», «66 АА № 654321». Серия 2–4 цифры (+ до 2 букв) обязательна,
+# Паспорт/ПТС/СТС с разделителем «№» (реальные ДКП): «8874 № 897531»,
+# «01 ОО № 897531», «01 ОО № 613586». Серия 2–4 цифры (+ до 2 букв) обязательна,
 # иначе «заказ №123456» ложно срабатывает
 # Паспорт/ПТС/СТС с двухчастной серией и префиксом: «66 02 №670101», «серия ТС 67 №836488»
 # (ТС — часть обозначения серии на документе). Буквы перед серией — только когда они
@@ -124,6 +124,17 @@ def _snils_valid(digits: list[int]) -> bool:
     return control == digits[9] * 10 + digits[10]
 
 
+def _is_hotline(value: str) -> bool:
+    """Федеральный номер 8-800 — горячая линия, публичный, не персональный телефон.
+
+    Код идёт сразу за «8»/«+7»; в записи с кодом в скобках — «(800) 123-45-67» — он первый.
+    """
+    digits = _digits(value)
+    with_trunk = len(digits) == 11 and value.lstrip("+").startswith(("7", "8"))
+    code = digits[1:4] if with_trunk else digits[:3]
+    return code == [8, 0, 0]
+
+
 def _spans(
     text: str, pattern: re.Pattern[str], entity_type: EntityType, group: int = 0
 ) -> list[Span]:
@@ -166,7 +177,7 @@ def detect_strict(text: str) -> list[Span]:
         if _snils_valid(_digits(span.text)):
             found.append(span)
     found += _spans(text, _PASSPORT_RE, EntityType.DOC_ID)
-    found += _spans(text, _PASSPORT_NO_RE, EntityType.DOC_ID)  # «6505 № 123456», «66 ХЕ № 123456»
+    found += _spans(text, _PASSPORT_NO_RE, EntityType.DOC_ID)  # «8874 № 897531», «01 ОО № 897531»
     found += _spans(
         text, _PASSPORT_NO2_RE, EntityType.DOC_ID
     )  # «66 02 №670101», «серия ТС 67 №836488»
@@ -188,8 +199,15 @@ def detect_strict(text: str) -> list[Span]:
         start, end = match.span(1)  # ПДн — только номер, слово «счёт» остаётся в тексте
         found.append(Span(start, end, EntityType.DOC_ID, match.group(1)))
 
-    found += _spans(text, _PHONE_RE, EntityType.PHONE)
-    found += _spans(text, _PHONE_CITY_RE, EntityType.PHONE)  # городские с кодом в скобках
+    # Горячая линия 8-800 — не персональные данные, в датасете такие ловушки не размечаются
+    found += [
+        span for span in _spans(text, _PHONE_RE, EntityType.PHONE) if not _is_hotline(span.text)
+    ]
+    found += [
+        span
+        for span in _spans(text, _PHONE_CITY_RE, EntityType.PHONE)  # городские с кодом в скобках
+        if not _is_hotline(span.text)
+    ]
 
     return _resolve_overlaps(text, found)
 

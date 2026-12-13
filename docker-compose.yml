@@ -14,10 +14,10 @@ services:
       ANONGW_MODEL_BASE_URL: http://mock-llm:9000
       ANONGW_SERVICE_API_KEY: dev-service-key
       ANONGW_MODEL_API_KEY: dev-model-key
-      ANONGW_NER_MODEL_PATH: /app/models/rub-v1
+      ANONGW_NER_MODEL_PATH: /app/models/pii-v2
       # Схема включения модели. full — рекомендуемая: модель по всем пяти типам,
-      # правила страхуют, словарь имён правит границы персон; единственная проходит
-      # пороги ТЗ на всех трёх наборах измерения (docs/training.md §10–11).
+      # правила страхуют, словарь имён правит границы персон; проходит пороги ТЗ
+      # на всех наборах измерения (docs/training.md §10–11).
       # persons — прежняя схема: модель добавляет персоны и адреса сверх находок правил.
       # Переопределяется переменной окружения или .env: ANONGW_NER_SCOPE=persons
       ANONGW_NER_SCOPE: ${ANONGW_NER_SCOPE:-full}

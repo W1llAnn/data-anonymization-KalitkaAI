@@ -1,0 +1,6 @@
+# SHA-256 весов best/model.safetensors: прогоны C1 (rubert-tiny2), данные train_v5, сид 42
+7187df35aeb261df1fc4345c1d921aa53abe55bed28994ea2afbb92329b8a0ec  run1  # прогон линейки, 14.12 00:32
+42446939f5cf3d541988aac3cdd5a309aaaa34449ad4098138be2ac0f33c5e46  run2  # повтор, 02:28
+6095a04c95d7decf9bf554ff1813111b63df4818c07e23f8753d73b68a39ec23  run3  # повтор, 02:31
+2476c8ec51e436c6cb8bc6f630c9f12fa82cb44b52b2e8e92fa6e32adc1d9486  det1  # флаг --deterministic, 02:34
+2476c8ec51e436c6cb8bc6f630c9f12fa82cb44b52b2e8e92fa6e32adc1d9486  det2  # флаг --deterministic, 02:37

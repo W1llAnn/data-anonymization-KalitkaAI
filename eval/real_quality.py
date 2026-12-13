@@ -3,8 +3,9 @@
 Запуск:
     python -m eval.real_quality --text real_local/sample_dkp.txt
 
-Gold-спаны размечены вручную. В committed-отчёт значения маскируются
-(«С****** М******»); сырой текст в репозиторий не попадает (real_local/).
+Gold-спаны размечены вручную и лежат локально (real_local/, в .gitignore): текст
+--text и эталон --gold «тип → значения». В репозиторий и в committed-отчёт они не
+входят: отчёт хранит только счётчики, найденное сверх gold маскируется («С****** М******»).
 
 Оцениваются все схемы сразу: rules (без модели), model (модель отдельно),
 hybrid (ANONGW_NER_SCOPE=persons — по умолчанию), full (ANONGW_NER_SCOPE=full).
@@ -20,23 +21,20 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-GOLD: dict[str, list[str]] = {
-    "PERSON": [
-        "Сидоров Михаил Иванович",
-        "Иванова Мария Сергеевна",
-    ],
-    "ADDRESS": [
-        "г.Екатеринбург, проспект Ленина, д.1, кв. 1",
-        "г.Екатеринбург, ул. Гагарина, д. 14, кв. 49",
-    ],
-    "DOC_ID": [
-        "6505 № 123456",  # паспорт продавца (через «№»)
-        "6505 № 987456",  # паспорт покупателя
-        "66 ХЕ № 123456",  # ПТС (буквенная серия)
-        "66 АА № 654321",  # СТС (буквенная серия)
-    ],
-    "PHONE": [],
-}
+Gold = dict[str, list[str]]
+
+
+def load_gold(path: Path) -> Gold:
+    """Эталонные значения — из локального JSON: реальные данные в репозиторий не входят."""
+    if not path.exists():
+        raise SystemExit(
+            f"Нет файла с эталонными значениями: {path}. Реальные значения и текст документа "
+            "в репозиторий не входят — файл передаётся локально (ТЗ: «Ключи и реальные исходные "
+            "тексты исключить из репозитория и логов»)."
+        )
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    return {entity_type: [str(value) for value in values] for entity_type, values in raw.items()}
+
 
 MODES = ("rules", "model", "hybrid", "full")
 Found = list[tuple[str, str]]
@@ -63,11 +61,11 @@ def model_label(model: Path) -> str:
     return model.parent.name if model.name == "best" else model.name
 
 
-def score(found: Found) -> tuple[dict[str, dict[str, int]], int, int, Found]:
+def score(found: Found, gold: Gold) -> tuple[dict[str, dict[str, int]], int, int, Found]:
     """(по типам, попаданий, всего gold, найденное сверх gold)."""
     report: dict[str, dict[str, int]] = {}
     total_gold = total_hit = 0
-    for entity_type, gold_values in GOLD.items():
+    for entity_type, gold_values in gold.items():
         found_values = [value for kind, value in found if kind == entity_type]
         hits = sum(
             1 for gold in gold_values if any(norm(gold) == norm(value) for value in found_values)
@@ -79,7 +77,7 @@ def score(found: Found) -> tuple[dict[str, dict[str, int]], int, int, Found]:
             "hit": hits,
             "found_total": len(found_values),
         }
-    known = {norm(gold) for values in GOLD.values() for gold in values}
+    known = {norm(value) for values in gold.values() for value in values}
     extra = [(kind, value) for kind, value in found if norm(value) not in known]
     return report, total_hit, total_gold, extra
 
@@ -119,9 +117,15 @@ def _found(spans) -> Found:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Качество на реальном ДКП")
-    parser.add_argument("--model", type=Path, default=Path("models/rub-v1"))
+    parser.add_argument("--model", type=Path, default=Path("models/pii-v2"))
     parser.add_argument("--threshold", type=float, default=0.7)
     parser.add_argument("--text", type=Path, default=Path("real_local/sample_dkp.txt"))
+    parser.add_argument(
+        "--gold",
+        type=Path,
+        default=Path("real_local/gold_sample_dkp.json"),
+        help="локальный JSON «тип → значения»; в репозиторий не входит",
+    )
     parser.add_argument("--mode", choices=["all", *MODES], default="all")
     parser.add_argument("--reports", type=Path, default=Path("eval/reports/real_quality.jsonl"))
     parser.add_argument(
@@ -130,17 +134,18 @@ def main() -> None:
     args = parser.parse_args()
 
     text = args.text.read_text(encoding="utf-8")
+    gold = load_gold(args.gold)
     finders, detail = build_finders(args.model, args.threshold, args.mode)
 
     entries = []
     for mode, finder in finders.items():
-        report, hit, gold, extra = score(finder(text))
+        report, hit, total_gold, extra = score(finder(text), gold)
         label = f"{mode}({detail})" if mode != "rules" else "rules"
         print(f"=== {label} ===")
         for entity_type, values in report.items():
             line = f"  {entity_type}: {values['hit']}/{values['gold']}"
             print(f"{line} (найдено всего {values['found_total']})")
-        print(f"ИТОГО: {hit}/{gold} золотых ПДн замаскировано")
+        print(f"ИТОГО: {hit}/{total_gold} золотых ПДн замаскировано")
         print(f"Найдено сверх gold (FP-кандидаты): {len(extra)}")
         for kind, value in extra:
             print(f"  {kind}: {mask(value)[:60]}")
@@ -148,7 +153,7 @@ def main() -> None:
             {
                 "label": label,
                 "hit": hit,
-                "gold": gold,
+                "gold": total_gold,
                 "extra": len(extra),
                 "per_type": report,
                 "recorded_at": datetime.now(UTC).isoformat(),

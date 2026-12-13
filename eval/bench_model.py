@@ -7,7 +7,7 @@
   - p50/p95 по N прогонам; текст длиннее предела сервис отклоняет — таких
     размеров в замере нет.
 
-Запуск: python -m eval.bench_model [--runs 10] [--model models/rub-v1]
+Запуск: python -m eval.bench_model [--runs 10] [--model models/pii-v2]
 """
 
 from __future__ import annotations
@@ -80,7 +80,7 @@ def _format(text: str, single: bool) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Задержка правил и локальной модели на CPU")
-    parser.add_argument("--model", type=Path, default=Path("models/rub-v1"))
+    parser.add_argument("--model", type=Path, default=Path("models/pii-v2"))
     parser.add_argument("--runs", type=int, default=10, help="прогонов на точку для модели")
     parser.add_argument("--max-tokens", type=int, default=8192, help="предел длины, как в сервисе")
     parser.add_argument(

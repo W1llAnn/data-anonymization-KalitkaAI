@@ -2,7 +2,7 @@
 
 Файл без модульного маркера unit — маркеры не наследуются, и `pytest -m unit`
 не затягивает тесты, требующие torch/transformers (в CI эти пакеты не ставятся).
-Нужны чекпойнт models/rub-v1 и torch (pip install -e ".[ml]"); без них — пропуск.
+Нужны чекпойнт models/pii-v2 и torch (pip install -e ".[ml]"); без них — пропуск.
 """
 
 from __future__ import annotations
@@ -16,10 +16,10 @@ from anongw.contracts import EntityType
 
 pytestmark = pytest.mark.ml
 
-_CHECKPOINT = Path(__file__).resolve().parents[1] / "models" / "rub-v1"
+_CHECKPOINT = Path(__file__).resolve().parents[1] / "models" / "pii-v2"
 _requires_ml = pytest.mark.skipif(
     not _CHECKPOINT.is_dir() or importlib.util.find_spec("torch") is None,
-    reason='нужны чекпойнт models/rub-v1 и torch (pip install -e ".[ml]")',
+    reason='нужны чекпойнт models/pii-v2 и torch (pip install -e ".[ml]")',
 )
 _FILLER = "Стороны подтвердили, что ознакомлены с условиями договора и принимают их. " * 80
 

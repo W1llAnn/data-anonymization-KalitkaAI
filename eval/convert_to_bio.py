@@ -14,7 +14,7 @@ from pathlib import Path
 
 from transformers import AutoTokenizer
 
-from eval.bio import encode_example
+from eval.bio import encode_example, vocab_fingerprint
 
 
 def main() -> None:
@@ -59,6 +59,21 @@ def main() -> None:
 
     if conflicts:
         print(f"ПРОПУЩЕНО (сущности не легли на токены): {conflicts}")
+
+    # Отпечаток токенизатора — с ним eval.train не даст обучиться на чужом BIO
+    meta = {
+        "tokenizer": args.tokenizer,
+        "vocab_sha1": vocab_fingerprint(tokenizer),
+        "source": str(args.src),
+        "seed": args.seed,
+        "dev_frac": args.dev_frac,
+        "examples": len(converted),
+        "skipped": conflicts,
+    }
+    (args.out / "meta.json").write_text(
+        json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
+    )
+    print(f"{args.out / 'meta.json'}: токенизатор {args.tokenizer}")
 
 
 if __name__ == "__main__":

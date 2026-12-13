@@ -4,6 +4,11 @@
     python -m eval.train --participant C1            # rubert-tiny2, lr 1e-4 (CPU)
     python -m eval.train --participant C2            # rubert-base, lr 3e-5 (GPU 4–6 ГБ)
 Каждый прогон автоматически дописывается в eval/reports/experiments.jsonl (§9).
+
+Обучение на GPU во fp16 не детерминировано: тот же сид даёт ту же картину потерь и метрик,
+но не те же веса (docs/training.md §11.6). Флаг --deterministic включает детерминированные
+алгоритмы torch: два прогона совпадают и по кривым, и по весам (проверено на rubert-tiny2),
+но идут примерно вдвое дольше. В протокол линейки не входит.
 """
 
 from __future__ import annotations
@@ -21,10 +26,11 @@ from transformers import (
     EarlyStoppingCallback,
     Trainer,
     TrainingArguments,
+    enable_full_determinism,
     set_seed,
 )
 
-from eval.bio import LABELS
+from eval.bio import LABELS, check_tokenizer
 from eval.metrics import masked_predictions, span_metrics
 
 # Линейка моделей (training.md §5 + ресерч финального спринта):
@@ -95,14 +101,25 @@ def main() -> None:
         default=False,
         help="форсировать CPU (по умолчанию GPU, если доступен)",
     )
+    parser.add_argument(
+        "--deterministic",
+        action="store_true",
+        default=False,
+        help="детерминированные алгоритмы torch: тот же сид — те же веса (медленнее)",
+    )
     args = parser.parse_args()
 
     model_name = args.model or PRESETS[args.participant][0]
     learning_rate = args.lr if args.lr is not None else PRESETS[args.participant][1]
     out_dir = args.out or Path(f"eval/checkpoints/{args.participant.lower()}")
 
-    set_seed(args.seed)
+    # до загрузки модели: настройка детерминизма должна встать раньше инициализации CUDA
+    if args.deterministic:
+        enable_full_determinism(args.seed)
+    else:
+        set_seed(args.seed)
     tokenizer = AutoTokenizer.from_pretrained(model_name)
+    check_tokenizer(args.bio, tokenizer)
     model = AutoModelForTokenClassification.from_pretrained(
         model_name,
         num_labels=len(LABELS),
@@ -137,6 +154,7 @@ def main() -> None:
         seed=args.seed,
         use_cpu=args.cpu,
         fp16=not args.cpu,
+        full_determinism=args.deterministic,
         report_to=[],
     )
 
@@ -151,6 +169,7 @@ def main() -> None:
     )
 
     trainer.train()
+    trainer.save_state()  # итоговое состояние (со временем обучения): в чекпойнты оно не попадает
     best_dir = out_dir / "best"
     trainer.save_model(str(best_dir))
     tokenizer.save_pretrained(str(best_dir))

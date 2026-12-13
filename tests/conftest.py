@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 
 import pytest
@@ -11,6 +11,15 @@ from httpx import ASGITransport, AsyncClient
 from anongw.app import create_app
 
 TEST_SERVICE_KEY = "test-service-key"
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _no_ambient_model() -> Iterator[None]:
+    """Модель включают только те тесты, что задают путь сами: локальный `.env` или переменная
+    окружения разработчика не должны менять, какой конвейер проверяют тесты."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("ANONGW_NER_MODEL_PATH", "")
+        yield
 
 
 @pytest.fixture

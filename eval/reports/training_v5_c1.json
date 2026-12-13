@@ -1,0 +1,119 @@
+{
+  "base_model": "cointegrated/rubert-tiny2",
+  "data": {
+    "file": "train_v5.jsonl",
+    "examples": 7720,
+    "entities": 31677,
+    "templates": 36,
+    "per_type": {
+      "ADDRESS": 5730,
+      "DOC_ID": 7831,
+      "EMAIL": 4400,
+      "PERSON": 9713,
+      "PHONE": 4003
+    }
+  },
+  "split": {
+    "train": 6948,
+    "dev": 772,
+    "seed": 42
+  },
+  "hyperparameters": {
+    "learning_rate": 0.0001,
+    "batch": 16,
+    "epochs_planned": 6,
+    "seed": 42,
+    "weight_decay": 0.01,
+    "warmup_steps": 260,
+    "lr_scheduler": "linear",
+    "fp16": true,
+    "save_total_limit": 2,
+    "metric_for_best_model": "f1",
+    "early_stopping_patience": 3,
+    "selection": "лучшая эпоха по dev F1 (маска -100)"
+  },
+  "environment": {
+    "python": "3.14.7",
+    "torch": "2.14.1+cu126",
+    "transformers": "5.21.0",
+    "hardware": "NVIDIA GeForce RTX 3060 12 ГБ",
+    "cuda": "12.6"
+  },
+  "parameters": 29099555,
+  "epochs": [
+    {
+      "epoch": 1,
+      "train_loss": 0.41339,
+      "learning_rate_max": 9.961538461538463e-05,
+      "dev_loss": 0.0037190646398812532,
+      "dev_precision": 0.9973,
+      "dev_recall": 0.9981,
+      "dev_f1": 0.9977,
+      "saved_as": "checkpoint-435",
+      "is_best": false
+    },
+    {
+      "epoch": 2,
+      "train_loss": 0.00415,
+      "learning_rate_max": 9.238297872340425e-05,
+      "dev_loss": 0.0010935657192021608,
+      "dev_precision": 1.0,
+      "dev_recall": 0.9997,
+      "dev_f1": 0.9999,
+      "saved_as": "checkpoint-870",
+      "is_best": false
+    },
+    {
+      "epoch": 3,
+      "train_loss": 0.0019,
+      "learning_rate_max": 7.365957446808512e-05,
+      "dev_loss": 0.0005974609521217644,
+      "dev_precision": 1.0,
+      "dev_recall": 1.0,
+      "dev_f1": 1.0,
+      "saved_as": "checkpoint-1305",
+      "is_best": true
+    },
+    {
+      "epoch": 4,
+      "train_loss": 0.00116,
+      "learning_rate_max": 5.493617021276596e-05,
+      "dev_loss": 0.00041163936839438975,
+      "dev_precision": 1.0,
+      "dev_recall": 1.0,
+      "dev_f1": 1.0,
+      "saved_as": "checkpoint-1740",
+      "is_best": false
+    },
+    {
+      "epoch": 5,
+      "train_loss": 0.00085,
+      "learning_rate_max": 3.6212765957446807e-05,
+      "dev_loss": 0.00033232462010346353,
+      "dev_precision": 1.0,
+      "dev_recall": 1.0,
+      "dev_f1": 1.0,
+      "saved_as": "checkpoint-2175",
+      "is_best": false
+    },
+    {
+      "epoch": 6,
+      "train_loss": 0.00069,
+      "learning_rate_max": 1.8340425531914895e-05,
+      "dev_loss": 0.0003055495035368949,
+      "dev_precision": 1.0,
+      "dev_recall": 1.0,
+      "dev_f1": 1.0,
+      "saved_as": "checkpoint-2610",
+      "is_best": false
+    }
+  ],
+  "best_epoch": 3,
+  "epochs_run": 6,
+  "stopped_early": false,
+  "steps": 2610,
+  "train_runtime_sec": 94.02,
+  "samples_per_second": 443.4,
+  "steps_per_second": 27.76,
+  "final_train_loss": 0.06799
+}

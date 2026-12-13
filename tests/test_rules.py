@@ -38,6 +38,21 @@ def test_order_number_not_touched() -> None:
     assert detect_strict("Номер заказа 1234567890 от 12.10.2026") == []
 
 
+@pytest.mark.parametrize(
+    "hotline",
+    ["8-800-123-45-67", "8 800 123-45-67", "8 (800) 123-45-67", "+7 800 123-45-67", "88001234567"],
+)
+def test_hotline_is_not_a_phone(hotline: str) -> None:
+    # Горячая линия — публичный номер; в датасете такая ловушка не размечается (T-041)
+    assert detect_strict(f"Вопросы — на горячую линию {hotline}.") == []
+
+
+def test_personal_phone_next_to_hotline() -> None:
+    text = "Горячая линия: 8 800 123-45-67. Мой телефон +7 913 455-52-78."
+    found = [(s.entity_type, s.text) for s in detect_strict(text)]
+    assert found == [(EntityType.PHONE, "+7 913 455-52-78")]
+
+
 def test_snils_valid_and_invalid() -> None:
     spans = [s for s in detect_strict("СНИЛС 112-233-445 95 и 112-233-445 96") if s.text]
     valid = [s for s in spans if s.entity_type == EntityType.DOC_ID]

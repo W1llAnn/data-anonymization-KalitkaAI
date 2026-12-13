@@ -199,6 +199,25 @@ def test_empty_text_has_no_spans() -> None:
     assert _Scripted({}).predict(" \n\t") == []
 
 
+def test_span_edges_drop_adjacent_punctuation() -> None:
+    """Модель захватила примыкающие знаки: значение без них — адрес перед запятой,
+    тире перед словом реплики (на контроле «ул. …, д. 32, » давало утечку)."""
+    text = "адрес: ул. Мира, 32, доверяю"
+    labels = {1: B_ADDRESS, 2: I_ADDRESS, 3: I_ADDRESS}
+    assert [span.text for span in _Scripted(labels).predict(text)] == ["ул. Мира, 32"]
+
+    speech = _Scripted({0: B_PERSON, 1: I_PERSON}).predict("— пожалуйста")
+    assert [span.text for span in speech] == ["пожалуйста"]
+
+
+def test_span_keeps_initials_dot() -> None:
+    """Точка после инициала — часть подписи: «Иванов И. И.» остаётся целиком, скобки нет."""
+    labels = {0: B_PERSON, 2: I_PERSON, 3: I_PERSON}
+    span = _Scripted(labels).predict("(Иванов И. И.)")[0]
+    assert span.text == "Иванов И. И."
+    assert span.start == 1
+
+
 async def test_hybrid_counts_model_once_per_text(tmp_path) -> None:
     """Спаны текста нужны дважды за запрос (контекст и замена) — модель вызывается один раз."""
 

@@ -8,7 +8,7 @@
     До выноса свёртки из цикла событий /health ждал столько же, сколько
     считается текст.
 
-Запуск: python -m eval.health_probe [--model models/rub-v1] [--scope full]
+Запуск: python -m eval.health_probe [--model models/pii-v2] [--scope full]
 Коды выхода: 0 — сервис отвечает во время свёртки, 1 — ждёт её окончания.
 """
 
@@ -85,9 +85,13 @@ def build_text(count: int) -> tuple[str, list[str]]:
 
 
 def fit_count(tokenize: Callable[[str], int], max_tokens: int) -> tuple[int, int]:
-    """Сколько предложений влезает в предел по токенам; вторым — число токенов."""
+    """Сколько предложений влезает в предел по токенам; вторым — число токенов.
+    Предложения разной длины (55–60 токенов), поэтому оценка по первому — только
+    стартовая: счёт уточняется, пока текст не влезет в предел."""
     per_sentence = tokenize(build_text(1)[0])
     count = max(1, max_tokens // per_sentence)
+    while count > 1 and tokenize(build_text(count)[0]) > max_tokens:
+        count -= 1
     while tokenize(build_text(count + 1)[0]) <= max_tokens:
         count += 1
     return count, tokenize(build_text(count)[0])
@@ -177,7 +181,7 @@ def _probe(base: str, headers: dict[str, str], text: str, secrets: list[str]) ->
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Не блокирует ли свёртка длинного текста сервис")
-    parser.add_argument("--model", type=Path, default=Path("models/rub-v1"))
+    parser.add_argument("--model", type=Path, default=Path("models/pii-v2"))
     parser.add_argument("--scope", choices=("persons", "full"), default="full")
     parser.add_argument("--max-tokens", type=int, default=7900, help="размер текста замера")
     parser.add_argument(
