@@ -147,6 +147,9 @@ def test_render_table_explains_how_to_read_it() -> None:
     # контроль из пула словаря и без чистых текстов — обе оговорки на месте
     assert "которым построен словарь правил" in text
     assert "ложные срабатывания" in text
+    # какая схема рекомендуемая, а какая — только умолчание в коде
+    assert "рекомендуемая схема (`ANONGW_NER_SCOPE=full`" in text
+    assert "значение по умолчанию в коде" in text
 
     # на выборке с широкими именами и чистыми текстами оговорок быть не должно
     text = render(names_from_pool=False, clean_texts=5)

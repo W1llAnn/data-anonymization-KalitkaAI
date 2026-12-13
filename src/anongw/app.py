@@ -55,6 +55,15 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     task.cancel()
     with suppress(asyncio.CancelledError):
         await task
+    # Ресурсы закрываются при выключении: соединение с базой иначе занято до выхода
+    # процесса, соединения с моделью — держатся открытыми. У каркасных реализаций
+    # (без aclose / close) закрывать нечего
+    close_upstream = getattr(app.state.upstream, "aclose", None)
+    if close_upstream is not None:
+        await close_upstream()
+    close_store = getattr(app.state.mapping_store, "close", None)
+    if close_store is not None:
+        close_store()
 
 
 def create_app() -> FastAPI:

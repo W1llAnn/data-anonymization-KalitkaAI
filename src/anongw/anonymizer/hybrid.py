@@ -117,19 +117,22 @@ class HybridAnonymizer(PersistentAnonymizer):
 
     def _spans(self, text: str) -> list[Span]:
         # Спаны одного текста нужны дважды за запрос (выбор контекста и замена):
-        # модель считается один раз
-        cached = self._cache.get(text)
-        if cached is not None:
-            return list(cached)
-        spans = self._detect(text)
-        self._cache[text] = tuple(spans)
-        if len(self._cache) > _CACHE_SIZE:
-            self._cache.popitem(last=False)
-        return spans
+        # модель считается один раз. Кэш и модель общие для потоков запросов —
+        # под блокировкой базового класса
+        with self._detect_lock:
+            cached = self._cache.get(text)
+            if cached is not None:
+                return list(cached)
+            spans = self._detect(text)
+            self._cache[text] = tuple(spans)
+            if len(self._cache) > _CACHE_SIZE:
+                self._cache.popitem(last=False)
+            return spans
 
     def forget(self) -> None:
         """Сбросить кэш предсказаний — замеры и оценка считают модель заново."""
-        self._cache.clear()
+        with self._detect_lock:
+            self._cache.clear()
 
     def _detect(self, text: str) -> list[Span]:
         if self._scope == "full":

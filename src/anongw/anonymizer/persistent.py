@@ -7,6 +7,9 @@ _spans, добавляя находки модели. Оба: сквозная �
 
 from __future__ import annotations
 
+import asyncio
+import threading
+
 from anongw.anonymizer.normalize import normalize_value
 from anongw.anonymizer.rules import detect
 from anongw.contracts import AnonymizationResult, EntityType, Marker, Span
@@ -18,16 +21,25 @@ class PersistentAnonymizer:
 
     def __init__(self, store: MarkerNumberingStore) -> None:
         self._store = store
+        # Детекция выполняется вне цикла событий (find_spans), и запросы приходят
+        # одновременно — правила, словари и модель общие, одна детекция в момент времени
+        self._detect_lock = threading.Lock()
 
     def _spans(self, text: str) -> list[Span]:
-        return detect(text)
+        with self._detect_lock:
+            return detect(text)
 
     def spans(self, text: str) -> list[Span]:
         """Публичный доступ к спанам — вход resolve_context (консистентность)."""
         return self._spans(text)
 
+    async def find_spans(self, text: str) -> list[Span]:
+        """Спаны вне цикла событий: с моделью детекция идёт секунды, и всё это время
+        цикл должен обслуживать другие запросы (health, короткие тексты)."""
+        return await asyncio.to_thread(self._spans, text)
+
     async def anonymize(self, text: str, *, user_id: str, context_id: str) -> AnonymizationResult:
-        spans = self._spans(text)
+        spans = await self.find_spans(text)
         normalized = [normalize_value(span.text, span.entity_type) for span in spans]
         # Три обращения к хранилищу на текст вместо четырёх на каждое значение:
         # известные маркеры, старт нумерации, пакетная запись

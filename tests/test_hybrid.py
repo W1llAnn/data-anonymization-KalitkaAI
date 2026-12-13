@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import time
+
 import pytest
 
 from anongw.anonymizer.hybrid import HybridAnonymizer
@@ -215,6 +218,29 @@ async def test_full_scope_rules_cover_what_model_missed(tmp_path) -> None:
     )
 
     assert result.text == "Тел. PHONE_1, ADDRESS_1"
+
+
+async def test_inference_runs_off_the_event_loop(tmp_path) -> None:
+    """Пока модель считает длинный текст, цикл событий свободен для других запросов."""
+    text = "Гурам Патарая написал"
+
+    class SlowNer:
+        """Свёртка — синхронная и небыстрая, как у настоящей модели на длинном тексте."""
+
+        def predict(self, value: str) -> list[Span]:
+            time.sleep(0.4)
+            return [_span(value, EntityType.PERSON, "Гурам Патарая")]
+
+    anonymizer = HybridAnonymizer(_store(tmp_path), SlowNer(), scope="full")
+    task = asyncio.create_task(anonymizer.anonymize(text, user_id="u1", context_id="c1"))
+    ticks = 0
+    while not task.done():
+        await asyncio.sleep(0.02)
+        ticks += 1
+    result = await task
+
+    assert result.text == "PERSON_1 написал"
+    assert ticks >= 10  # 0,4 с свёртки — не меньше 15 тактов по 20 мс: цикл не стоял
 
 
 async def test_default_scope_unchanged_by_full_mode(tmp_path) -> None:

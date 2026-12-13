@@ -3,7 +3,7 @@
 ## Быстрый показ (локально, mock-модель)
 
 ```bash
-pytest -q                     # 280 тестов (без torch — 276 и 4 пропуска)
+pytest -q                     # 292 теста (без torch — 288 и 4 пропуска)
 python -m demo.demo           # сценарий из 6 секций
 ```
 
@@ -31,5 +31,5 @@ pytest -q -m real
 
 ## Замеры
 
-`python -m eval.bench` → `docs/ml/benchmarks.md` (добавленная задержка p50/p95
-на 1/10/100 КБ, память, оборудование).
+`python -m eval.bench` — отчёт в stdout: добавленная задержка p50/p95 на 1/10/100 КБ,
+память, оборудование (сводка замеров — `docs/ml/benchmarks.md`).

@@ -65,17 +65,18 @@ async def collect_normalized_values(
 ) -> list[str]:
     """Нормализованные значения ПДн всех текстов — вход resolve_context.
 
-    Если передан активный анонимайзер — значения по его спанам (в проде это
-    гибрид с моделью: персоны не из словаря, а из модели).
+    Если передан анонимизатор с детекцией (find_spans) — значения по его спанам
+    (с моделью: персоны не из словаря, а из модели). Спаны считаются вне цикла
+    событий: у длинного текста модель работает секунды.
     """
-    if anonymizer is not None and hasattr(anonymizer, "spans"):
-        values: list[str] = []
-        for text in await collect_input_texts(request, extractor):
-            for span in anonymizer.spans(text):
+    values: list[str] = []
+    texts = await collect_input_texts(request, extractor)
+    if anonymizer is not None and hasattr(anonymizer, "find_spans"):
+        for text in texts:
+            for span in await anonymizer.find_spans(text):
                 values.append(normalize_value(span.text, span.entity_type))
         return values
-    values = []
-    for text in await collect_input_texts(request, extractor):
+    for text in texts:
         for span in detect(text):
             values.append(normalize_value(span.text, span.entity_type))
     return values

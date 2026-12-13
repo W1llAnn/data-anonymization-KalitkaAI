@@ -117,7 +117,7 @@
 Сценарий с настоящей моделью Kalitka — `tests/real/test_real_model.py`
 (маркер `real`, запускается с ключами).
 
-Замеры добавленной задержки и памяти — `eval/bench.py` →
+Замеры добавленной задержки и памяти — `eval/bench.py` (отчёт в stdout), сводка —
 [docs/ml/benchmarks.md](../ml/benchmarks.md).
 
 ## Сверх реестра (добавлено при аудите 13.12.2026)
@@ -136,6 +136,10 @@
 | Внешняя модель ответила не объектом Responses API | `tests/test_upstream_errors.py` |
 | Dev-метрика обучения считается с маской | `tests/test_bio_pipeline.py::test_masked_predictions_follow_label_mask` |
 | Оценка: утечки и лишняя маскировка, участники без модели | `tests/test_select.py`, `tests/test_real_quality.py` |
+| Страховка правил сверяет тип: телефон, подписанный моделью как документ, — тот же маркер | `tests/test_hybrid.py` |
+| Свёртка вне цикла событий: во время длинного текста короткий запрос обслуживается | `tests/test_hybrid.py`, `eval/health_probe.py` (на живом сервисе) |
+| Слово-тип документа вне спана, составные города, хранилище в памяти по протоколу | `tests/test_rules.py`, `tests/test_names_address.py`, `tests/test_contracts.py` |
+| Один клиент к модели на всё время работы сервиса; закрытие ресурсов при выключении | `tests/test_upstream_connection.py`, `tests/test_ttl_review.py` |
 
 ## Требования к каждой проверке
 

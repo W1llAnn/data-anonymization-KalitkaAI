@@ -2,8 +2,9 @@ services:
   anongw:
     build:
       context: .
-      # Сервис работает с локальной моделью (ANONGW_NER_MODEL_PATH ниже) —
-      # образу нужны torch и transformers. Заглушка собирается без них.
+      # Цель ml — зависимости локальной модели (torch, transformers) и чекпойнт:
+      # сервис работает с моделью (ANONGW_NER_MODEL_PATH ниже)
+      target: ml
       args:
         EXTRAS: ml
     ports:
@@ -13,12 +14,13 @@ services:
       ANONGW_MODEL_BASE_URL: http://mock-llm:9000
       ANONGW_SERVICE_API_KEY: dev-service-key
       ANONGW_MODEL_API_KEY: dev-model-key
-      # Обезличивание обученной моделью (без этого — только правила)
       ANONGW_NER_MODEL_PATH: /app/models/rub-v1
-      # Область модели. persons (по умолчанию): персона и адрес — сверх находок правил.
-      # full: модель по всем пяти типам, правила страхуют, словарь правит границы
-      # персон (docs/ml/selection.md — сравнение схем).
-      # ANONGW_NER_SCOPE: full
+      # Схема включения модели. full — рекомендуемая: модель по всем пяти типам,
+      # правила страхуют, словарь имён правит границы персон; единственная проходит
+      # пороги ТЗ на всех трёх наборах измерения (docs/training.md §10–11).
+      # persons — прежняя схема: модель добавляет персоны и адреса сверх находок правил.
+      # Переопределяется переменной окружения или .env: ANONGW_NER_SCOPE=persons
+      ANONGW_NER_SCOPE: ${ANONGW_NER_SCOPE:-full}
     depends_on:
       mock-llm:
         condition: service_healthy
@@ -35,7 +37,9 @@ services:
       retries: 5
 
   mock-llm:
-    build: .
+    build:
+      context: .
+      target: rules # без torch и чекпойнта: заглушке модель не нужна
     command: python -m uvicorn tests.mock_llm.app:app --host 0.0.0.0 --port 9000
     ports:
       - "${MOCK_PORT:-9000}:9000"

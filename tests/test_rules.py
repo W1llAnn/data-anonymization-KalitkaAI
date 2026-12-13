@@ -56,6 +56,15 @@ def test_passport_with_number_sign_span_starts_at_series() -> None:
     assert spans == ["43 03 № 504786", "43 АА № 654321"]
 
 
+def test_document_type_word_stays_outside_the_span() -> None:
+    """Тип документа — не часть номера: спан начинается с серии. «ТС» в «серия ТС 67» —
+    часть обозначения серии и остаётся в спане."""
+    text = "ПТС 43 АА № 654321, СТС 66 АА № 123456; серия ТС 67 №836488"
+    spans = [s.text for s in detect_strict(text) if s.entity_type == EntityType.DOC_ID]
+
+    assert spans == ["43 АА № 654321", "66 АА № 123456", "ТС 67 №836488"]
+
+
 def test_email_wins_over_embedded_phone() -> None:
     # «+7900...» внутри email-адреса относится к адресу, а не к телефону
     spans = detect_strict("пишите на user+79001234567@example.com")
