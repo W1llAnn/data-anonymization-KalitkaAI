@@ -27,17 +27,21 @@ class ContextResolverStore(Protocol):
 
 
 class MarkerNumberingStore(Protocol):
-    """Часть хранилища, нужная для сквозной нумерации маркеров."""
+    """Часть хранилища, нужная анонимизатору: пакетные чтение и запись, чтобы
+    текст с десятками тысяч значений не превращался в отдельный запрос и
+    транзакцию на каждое."""
 
-    async def get_by_value(
-        self, user_id: str, context_id: str, normalized_value: str
-    ) -> Marker | None: ...
+    async def get_by_values(
+        self, user_id: str, context_id: str, normalized_values: list[str]
+    ) -> dict[str, Marker]: ...
 
     async def list_context(self, user_id: str, context_id: str) -> list[Marker]: ...
 
-    async def put(self, user_id: str, context_id: str, marker: Marker) -> None: ...
+    async def max_marker_numbers(
+        self, user_id: str, context_id: str, entity_types: list[str]
+    ) -> dict[str, int]: ...
 
-    async def next_marker_number(self, user_id: str, context_id: str, entity_type: str) -> int: ...
+    async def put_many(self, user_id: str, context_id: str, markers: list[Marker]) -> None: ...
 
 
 async def resolve_context(

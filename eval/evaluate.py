@@ -59,6 +59,7 @@ def main() -> None:
     parser.add_argument("--lr", type=float, default=1e-4)
     parser.add_argument("--dataset", default="")
     parser.add_argument("--batch", type=int, default=32)
+    parser.add_argument("--note", default="", help="пояснение к записи (например, о пересчёте)")
     parser.add_argument("--reports", type=Path, default=Path("eval/reports/experiments.jsonl"))
     args = parser.parse_args()
 
@@ -98,8 +99,10 @@ def main() -> None:
         "metrics": metrics,
         "recorded_at": datetime.now(UTC).isoformat(timespec="seconds"),
     }
+    if args.note:
+        entry["note"] = args.note
     args.reports.parent.mkdir(parents=True, exist_ok=True)
-    with args.reports.open("a", encoding="utf-8") as stream:
+    with args.reports.open("a", encoding="utf-8", newline="\n") as stream:
         stream.write(json.dumps(entry, ensure_ascii=False) + "\n")
     print(f"Записано: {args.reports}")
 

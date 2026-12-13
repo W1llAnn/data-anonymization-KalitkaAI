@@ -28,45 +28,52 @@ class PersistentAnonymizer:
 
     async def anonymize(self, text: str, *, user_id: str, context_id: str) -> AnonymizationResult:
         spans = self._spans(text)
+        normalized = [normalize_value(span.text, span.entity_type) for span in spans]
+        # Три обращения к хранилищу на текст вместо четырёх на каждое значение:
+        # известные маркеры, старт нумерации, пакетная запись
+        known = await self._store.get_by_values(user_id, context_id, normalized)
+        kinds = sorted({str(span.entity_type.value) for span in spans})
+        numbers = await self._store.max_marker_numbers(user_id, context_id, kinds)
+        persons: list[Marker] | None = None  # маркеры персон контекста — если понадобятся
+
         replacements: list[tuple[int, int, Marker]] = []
         created: dict[str, Marker] = {}
-
-        for span in spans:
-            normalized = normalize_value(span.text, span.entity_type)
-            marker = await self._store.get_by_value(user_id, context_id, normalized)
+        fresh: list[Marker] = []
+        for span, value in zip(spans, normalized, strict=True):
+            marker = known.get(value)
+            if marker is None and span.entity_type == EntityType.PERSON:
+                if persons is None:
+                    persons = await self._store.list_context(user_id, context_id)
+                marker = self._find_containing(persons, value)
             if marker is None:
-                marker = await self._find_containing(
-                    user_id, context_id, normalized, span.entity_type
-                )
-            if marker is None:
-                number = await self._store.next_marker_number(
-                    user_id, context_id, str(span.entity_type.value)
-                )
+                kind = str(span.entity_type.value)
+                numbers[kind] = numbers.get(kind, 0) + 1
                 marker = Marker(
-                    marker=f"{span.entity_type.value}_{number}",
+                    marker=f"{kind}_{numbers[kind]}",
                     entity_type=span.entity_type,
                     original_value=span.text,
-                    normalized_value=normalized,
+                    normalized_value=value,
                 )
-                await self._store.put(user_id, context_id, marker)
-                created[normalized] = marker
+                known[value] = marker  # повтор в том же тексте — тот же маркер
+                created[value] = marker
+                fresh.append(marker)
             replacements.append((span.start, span.end, marker))
+        await self._store.put_many(user_id, context_id, fresh)
 
-        result = text
-        for start, end, marker in sorted(replacements, reverse=True):
-            result = result[:start] + marker.marker + result[end:]
+        # Спаны слева направо и не пересекаются — собираем текст за один проход
+        pieces: list[str] = []
+        cursor = 0
+        for start, end, marker in replacements:
+            pieces += [text[cursor:start], marker.marker]
+            cursor = end
+        pieces.append(text[cursor:])
 
-        return AnonymizationResult(result, tuple(created.values()))
+        return AnonymizationResult("".join(pieces), tuple(created.values()))
 
-    async def _find_containing(
-        self,
-        user_id: str,
-        context_id: str,
-        normalized: str,
-        entity_type: EntityType | None = None,
-    ) -> Marker | None:
-        """Частичный повтор: модельный спан содержит (или содержится в) известном
-        значении контекста — переиспользуем его маркер (ТЗ п.1, консистентность).
+    @staticmethod
+    def _find_containing(persons: list[Marker], normalized: str) -> Marker | None:
+        """Частичный повтор: значение содержит (или содержится в) известном
+        значении персон контекста — переиспользуем его маркер (ТЗ п.1, консистентность).
 
         ТОЛЬКО для PERSON: разные адреса содержат один и тот же город
         («г. Смоленск» ⊂ «г. Смоленск, ул. Кирова…») — это РАЗНЫЕ адреса,
@@ -75,14 +82,10 @@ class PersistentAnonymizer:
         Пример: подпись «Медведев Д.А. + Курдин С.М.» одним спаном содержит
         уже известное «медведев дмитрий алексеевич» → тот же PERSON_1.
         """
-        if entity_type is not None and str(entity_type) != "PERSON":
-            return None
-        for marker in await self._store.list_context(user_id, context_id):
-            if str(marker.entity_type) != str(entity_type):
+        for marker in persons:
+            if str(marker.entity_type) != "PERSON":
                 continue
-            known = marker.normalized_value
-            if not known:
-                continue
-            if known in normalized or normalized in known:
+            known_value = marker.normalized_value
+            if known_value and (known_value in normalized or normalized in known_value):
                 return marker
         return None

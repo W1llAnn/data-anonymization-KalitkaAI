@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -27,6 +29,12 @@ class Settings(BaseSettings):
     # Локальная BIO-модель (Р2): пусто — только правила; путь к чекпойнту — гибрид
     ner_model_path: str = ""
     ner_threshold: float = Field(default=0.7, ge=0.0, le=1.0)
+    # Предел длины текста в режиме с моделью (токены): длиннее — 400, а не обрезка.
+    # 8192 ≈ 35–40 КБ текста, около 10 с на CPU; свёртка блокирует обработку запросов
+    ner_max_tokens: int = Field(default=8192, gt=0)
+    # Область модели: persons — PERSON/ADDRESS сверх правил (по умолчанию);
+    # full — все пять типов первыми, правила — страховка, словарь правит границы персон
+    ner_scope: Literal["persons", "full"] = "persons"
 
     # Потоковая подстановка (Р5): предел буфера на разделённые маркеры
     restore_stream_buffer_max: int = Field(default=1024, gt=0)

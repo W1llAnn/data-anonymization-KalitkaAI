@@ -49,6 +49,13 @@ def test_passport_format_detected() -> None:
     assert _types("паспорт 4510 123456") == [EntityType.DOC_ID]
 
 
+def test_passport_with_number_sign_span_starts_at_series() -> None:
+    """Спан с «№» начинается с серии, а не с пробела перед ней (строгие спаны)."""
+    text = "Паспорт 43 03 № 504786, второй 43 АА № 654321"
+    spans = [s.text for s in detect_strict(text) if s.entity_type == EntityType.DOC_ID]
+    assert spans == ["43 03 № 504786", "43 АА № 654321"]
+
+
 def test_email_wins_over_embedded_phone() -> None:
     # «+7900...» внутри email-адреса относится к адресу, а не к телефону
     spans = detect_strict("пишите на user+79001234567@example.com")

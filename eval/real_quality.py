@@ -1,17 +1,22 @@
 """Оценка качества на реальном документе (ДКП) — ТЗ «реальные материалы».
 
 Запуск:
-    python -m eval.real_quality --model eval/checkpoints/c1-v3/best \
-        --text real_local/sample_dkp.txt [--full-fio]
+    python -m eval.real_quality --text real_local/sample_dkp.txt
 
 Gold-спаны размечены вручную. В committed-отчёт значения маскируются
 («С****** М******»); сырой текст в репозиторий не попадает (real_local/).
+
+Оцениваются все схемы сразу: rules (без модели), model (модель отдельно),
+hybrid (ANONGW_NER_SCOPE=persons — по умолчанию), full (ANONGW_NER_SCOPE=full).
+Порог — hits по точному совпадению нормализованного значения; всё найденное
+сверх gold печатается как кандидаты в ложные срабатывания (маскированно).
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -33,6 +38,9 @@ GOLD: dict[str, list[str]] = {
     "PHONE": [],
 }
 
+MODES = ("rules", "model", "hybrid", "full")
+Found = list[tuple[str, str]]
+
 
 def mask(value: str) -> str:
     words = value.split()
@@ -50,46 +58,20 @@ def norm(value: str) -> str:
     return value.replace(" ", "").replace("\n", "").replace("№ ", "№").lower()
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Качество на реальном ДКП")
-    parser.add_argument("--model", type=Path, default=Path("eval/checkpoints/c1-v3/best"))
-    parser.add_argument("--threshold", type=float, default=0.7)
-    parser.add_argument("--text", type=Path, default=Path("real_local/sample_dkp.txt"))
-    parser.add_argument("--mode", choices=["model", "hybrid"], default="hybrid")
-    args = parser.parse_args()
+def model_label(model: Path) -> str:
+    """Имя модели для отчёта: каталог чекпойнта обычно называется best — берём родителя."""
+    return model.parent.name if model.name == "best" else model.name
 
-    text = args.text.read_text(encoding="utf-8")
 
-    from anongw.anonymizer.hybrid import HybridAnonymizer
-    from anongw.anonymizer.ner_model import NerModel
-    from anongw.mapping.sqlite_store import SqliteMappingStore
-
-    if args.mode == "hybrid":
-        store = SqliteMappingStore("eval/reports/real_quality_tmp.db")
-        anonymizer = HybridAnonymizer(store, NerModel(str(args.model), threshold=args.threshold))
-        label = f"hybrid(model={args.model.name}, t={args.threshold})"
-    else:
-        ner = NerModel(str(args.model), threshold=args.threshold)
-
-        class _ModelOnly:
-            spans = ner.predict
-
-        anonymizer = _ModelOnly()
-        label = f"model-only({args.model.name}, t={args.threshold})"
-
-    found = [(s.entity_type.value, s.text) for s in anonymizer.spans(text)]
-
-    report: dict[str, dict[str, object]] = {}
+def score(found: Found) -> tuple[dict[str, dict[str, int]], int, int, Found]:
+    """(по типам, попаданий, всего gold, найденное сверх gold)."""
+    report: dict[str, dict[str, int]] = {}
     total_gold = total_hit = 0
-    print(f"=== {label} ===")
     for entity_type, gold_values in GOLD.items():
         found_values = [value for kind, value in found if kind == entity_type]
-        hits = 0
-        for gold_value in gold_values:
-            if any(norm(gold_value) == norm(found) for found in found_values):
-                hits += 1
-            else:
-                print(f"  MISS {entity_type}: {mask(gold_value)}")
+        hits = sum(
+            1 for gold in gold_values if any(norm(gold) == norm(value) for value in found_values)
+        )
         total_gold += len(gold_values)
         total_hit += hits
         report[entity_type] = {
@@ -97,32 +79,89 @@ def main() -> None:
             "hit": hits,
             "found_total": len(found_values),
         }
-        print(f"  {entity_type}: {hits}/{len(gold_values)} (найдено всего {len(found_values)})")
+    known = {norm(gold) for values in GOLD.values() for gold in values}
+    extra = [(kind, value) for kind, value in found if norm(value) not in known]
+    return report, total_hit, total_gold, extra
 
-    print(f"ИТОГО: {total_hit}/{total_gold} золотых ПДн замаскировано")
-    print("Найдено сверх gold (FP-кандидаты):")
-    for kind, value in found:
-        if not any(
-            norm(gold_value) == norm(value) for values in GOLD.values() for gold_value in values
-        ):
-            print(f"  {kind}: {mask(value)[:60]}")
 
-    out = Path("eval/reports/real_quality.jsonl")
-    out.parent.mkdir(parents=True, exist_ok=True)
-    with out.open("a", encoding="utf-8", newline="\n") as stream:
-        stream.write(
-            json.dumps(
-                {
-                    "label": label,
-                    "hit": total_hit,
-                    "gold": total_gold,
-                    "per_type": report,
-                    "recorded_at": datetime.now(UTC).isoformat(),
-                },
-                ensure_ascii=False,
-            )
-            + "\n"
+def build_finders(
+    model: Path, threshold: float, mode: str
+) -> tuple[dict[str, Callable[[str], Found]], str]:
+    """Схемы оценки → функция текста → найденные (тип, значение); и подпись модели."""
+    from anongw.anonymizer.rules import detect
+
+    if mode == "rules":
+        return {"rules": lambda text: _found(detect(text))}, "rules"
+
+    from anongw.anonymizer.hybrid import HybridAnonymizer
+    from anongw.anonymizer.ner_model import NerModel
+    from anongw.mapping.store import InMemoryMappingStore
+
+    ner = NerModel(str(model), threshold=threshold)
+    ner.load()
+    finders: dict[str, Callable[[str], Found]] = {
+        "rules": lambda text: _found(detect(text)),
+        "model": lambda text: _found(ner.predict(text)),
+    }
+    for scope in ("persons", "full"):
+        hybrid = HybridAnonymizer(InMemoryMappingStore(), ner, scope=scope)
+        finders["hybrid" if scope == "persons" else scope] = lambda text, h=hybrid: _found(
+            h.spans(text)
         )
+    if mode != "all":
+        finders = {mode: finders[mode]}
+    return finders, f"model={model_label(model)}, t={threshold}"
+
+
+def _found(spans) -> Found:
+    return [(span.entity_type.value, span.text) for span in spans]
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Качество на реальном ДКП")
+    parser.add_argument("--model", type=Path, default=Path("models/rub-v1"))
+    parser.add_argument("--threshold", type=float, default=0.7)
+    parser.add_argument("--text", type=Path, default=Path("real_local/sample_dkp.txt"))
+    parser.add_argument("--mode", choices=["all", *MODES], default="all")
+    parser.add_argument("--reports", type=Path, default=Path("eval/reports/real_quality.jsonl"))
+    parser.add_argument(
+        "--no-report", action="store_true", help="не дописывать в real_quality.jsonl"
+    )
+    args = parser.parse_args()
+
+    text = args.text.read_text(encoding="utf-8")
+    finders, detail = build_finders(args.model, args.threshold, args.mode)
+
+    entries = []
+    for mode, finder in finders.items():
+        report, hit, gold, extra = score(finder(text))
+        label = f"{mode}({detail})" if mode != "rules" else "rules"
+        print(f"=== {label} ===")
+        for entity_type, values in report.items():
+            line = f"  {entity_type}: {values['hit']}/{values['gold']}"
+            print(f"{line} (найдено всего {values['found_total']})")
+        print(f"ИТОГО: {hit}/{gold} золотых ПДн замаскировано")
+        print(f"Найдено сверх gold (FP-кандидаты): {len(extra)}")
+        for kind, value in extra:
+            print(f"  {kind}: {mask(value)[:60]}")
+        entries.append(
+            {
+                "label": label,
+                "hit": hit,
+                "gold": gold,
+                "extra": len(extra),
+                "per_type": report,
+                "recorded_at": datetime.now(UTC).isoformat(),
+            }
+        )
+
+    if args.no_report:
+        return
+    args.reports.parent.mkdir(parents=True, exist_ok=True)
+    with args.reports.open("a", encoding="utf-8", newline="\n") as stream:
+        for entry in entries:
+            stream.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    print(f"Записано: {args.reports}")
 
 
 if __name__ == "__main__":

@@ -7,10 +7,25 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from typing import Any
 
 from eval.bio import ID2LABEL
 
 Span = tuple[int, int, str]  # (начало, конец, тип) в токенах, конец исключающий
+
+
+def masked_predictions(logits: Any, label_ids: Any) -> list[list[int]]:
+    """argmax по логитам с той же маской, что в разметке: на позициях -100
+    (сабтокены-продолжения, спецтокены) предсказание заменяется на -100.
+
+    Без маски метрика рушится: на позициях, где модель не училась, она часто
+    ставит B-персону, и каждый сабтокен числа становится ложным спаном.
+    """
+    import numpy as np
+
+    labels = np.asarray(label_ids)
+    predicted = np.argmax(np.asarray(logits), axis=-1)
+    return np.where(labels == -100, -100, predicted).tolist()
 
 
 def extract_spans(label_ids: Iterable[int]) -> list[Span]:

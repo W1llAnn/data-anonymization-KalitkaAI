@@ -38,6 +38,26 @@ def test_random_words_not_address() -> None:
     assert detect("Городская стража дома 7") == []
 
 
+def test_abbreviation_never_starts_inside_a_word() -> None:
+    """Сокращение адреса — только на границе слова: «Олег Тихонов» — не «г Тихонов»."""
+    from anongw.anonymizer.rules import detect_addresses
+
+    assert detect_addresses("Я, Олег Тихонов, доверяю") == []
+    assert detect_addresses("Помощь Игорь оказал вовремя") == []
+    assert _types("Я, Олег Тихонов, паспорт 4510 123456") == [EntityType.PERSON, EntityType.DOC_ID]
+
+
+def test_hyphenated_city_and_street_detected_whole() -> None:
+    """«Санкт-Петербург» не обрывается на дефисе — адрес маскируется целиком."""
+    text = "Адрес: г. Санкт-Петербург, ул. Садовая-Суконная, д. 5"
+    spans = detect(text)
+    assert _types(text) == [EntityType.ADDRESS]
+    assert spans[0].text == "г. Санкт-Петербург, ул. Садовая-Суконная, д. 5"
+
+    text = "Проживает: г. Ростов-на-Дону, ул. Мира, д. 3"
+    assert detect(text)[0].text == "г. Ростов-на-Дону, ул. Мира, д. 3"
+
+
 # --- Персоны ---
 
 

@@ -16,13 +16,15 @@ jobs:
           python-version: "3.12"
           cache: pip
 
+      # В editable-режиме: тесты проверяют исходники в src/, а не копию пакета
+      # в site-packages (неизменяемая установка не видит правок)
       - name: Установка зависимостей
-        run: pip install ".[dev]"
+        run: pip install -e ".[dev]"
 
       - name: Ruff (lint + формат)
         run: |
-          ruff check src tests dataset eval
-          ruff format --check src tests dataset eval
+          ruff check src tests dataset eval demo
+          ruff format --check src tests dataset eval demo
 
       - name: Mypy
         run: mypy

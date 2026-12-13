@@ -1,16 +1,22 @@
-# План интеграционных проверок (37)
+# План и сверка интеграционных проверок (37)
 
-> Неделя 1, пуш 6 (Р6). Черновик на утверждение командой (DoD недели).
-> Категории согласованы с приложением [docs/sprints.md](../sprints.md).
-> Колонка «неделя» — когда проверка становится выполнимой по плану спринтов.
+> Реестр проверок и чем каждая закрыта по состоянию на 13.12.2026.
+> Колонка «неделя» — когда проверка стала выполнимой по плану спринтов.
 
 ## Как устроены тесты
 
 - Маркер `unit` — изолированные проверки компонентов (запуск: `pytest -m unit`).
 - Маркер `integration` — сквозные проверки с mock-LLM на реальном HTTP
   (`pytest -m integration`). Фикстуры: `mock_llm_url` (сессия), `service_client`.
-- Mock-LLM (`tests/mock_llm/app.py`) пишет payload и заголовок авторизации в
-  `/__recorded` — на этом строятся проверки утечек и раздельных ключей.
+- Маркер `ml` — проверки с настоящим чекпойнтом (`models/rub-v1`) и torch;
+  локально, в CI не запускаются (`pytest -m ml`).
+- Маркер `real` — сценарий с настоящей внешней моделью; запускается только
+  с её ключами (`pytest -m real`).
+- Mock-LLM (`tests/mock_llm/app.py`) шлёт поток событий по спецификации
+  Responses API и пишет payload и заголовок авторизации в `/__recorded` —
+  на этом строятся проверки утечек и раздельных ключей.
+- Часть сценариев идёт через настоящий клиентский SDK (OpenAI SDK):
+  `tests/integration/test_sdk_protocol.py`.
 - Условие всех утечек: известные исходные значения отсутствуют в перехваченном
   запросе к модели и в рабочих логах (ТЗ п.9).
 
@@ -56,82 +62,86 @@
 | 36 | Безопасность | изоляция двух пользователей (одинаковый текст) | 5 |
 | 37 | Безопасность | истёкший TTL → маркер неизвестен | 5 |
 
-## Уже покрыто на неделе 1 (unit-уровень)
+## Сверка реестра с тестами
+
+Пути без каталога — `tests/integration/`; с каталогом — unit-тесты.
+
+| № | Чем закрыто |
+|---|---|
+| 1 | `test_e2e_m1.py::test_e2e_string_input_anonymized` |
+| 2 | `test_e2e_m1.py::test_instructions_and_array_input_anonymized` |
+| 3 | там же (инструкции с ПДн анонимизируются) |
+| 4 | `test_contract_profile.py::test_004_empty_input_rejected_with_clear_error` |
+| 5 | `test_sse.py::test_005_stream_events_in_order`, `::test_stream_events_follow_responses_api_spec` |
+| 6 | `test_sse.py::test_stream_completed_consistent_with_deltas`, `test_sdk_protocol.py::test_sdk_stream_deltas_match_final_response` |
+| 7 | `test_contract_profile.py::test_007_response_object_contract` (не-поток), `test_sse.py::test_stream_completed_consistent_with_deltas` (объект в `response.completed`) |
+| 8 | `test_final_gaps.py::test_008_client_cancel_completes_without_hang` |
+| 9 | `test_sse_errors.py::test_009_upstream_failure_completes_stream_with_failed_event` |
+| 10 | `test_e2e_restore.py::test_mode_b_restores_original_values`, `::test_mode_b_restores_across_requests` |
+| 11 | `test_sse_restore.py::test_stream_restore_deltas_done_and_completed_agree`, `test_sdk_protocol.py::test_sdk_stream_restore_mode_b`, `test_isolation_e2e.py::test_036_users_isolated_in_stream_mode_b` |
+| 12 | `test_sse_restore.py::test_stream_restore_deltas_done_and_completed_agree` (заглушка `mock-echo-3` режет маркер по 3 символа); буфер — `tests/test_sse_restore.py`, `tests/test_restore_stream.py` |
+| 13 | `test_e2e_restore.py::test_mode_b_keeps_unknown_markers`, `test_sse_restore.py::test_stream_restore_unknown_marker_stays` |
+| 14 | `tests/test_restore_static.py::test_unknown_marker_not_restored`, `test_e2e_restore.py::test_mode_b_keeps_unknown_markers` |
+| 15 | `test_e2e_m1.py::test_context_continues_between_requests` |
+| 16 | `test_contract_profile.py::test_016_repeated_mentions_same_marker` |
+| 17 | `test_final_gaps.py::test_017_same_person_different_cases_one_marker` |
+| 18 | `test_final_gaps.py::test_018_new_context_restarts_numbering` |
+| 19 | `test_fc_cycle.py::test_019_model_function_call_forwarded_with_ids` |
+| 20 | `test_fc_cycle.py::test_function_call_output_anonymized_and_cycle_closes`, `::test_fc_items_anonymized_in_history` |
+| 21 | `test_fc_cycle.py::test_019_model_function_call_forwarded_with_ids`, `::test_function_call_output_anonymized_and_cycle_closes` |
+| 22 | `test_fc_cycle.py::test_function_call_output_anonymized_and_cycle_closes`, `tests/test_restore_stream.py::test_restore_json_structure` |
+| 23 | `test_e2e_m1.py::test_inline_file_text_anonymized` |
+| 24 | `test_file_pipeline.py::test_024_docx_pipeline_anonymized` |
+| 25 | `test_file_pipeline.py::test_025_cp1251_file_through_pipeline`, `::test_025_utf16_file_through_pipeline` |
+| 26, 27, 28 | `tests/test_api_files.py`, `tests/test_blocklist.py` |
+| 29 | `test_file_pipeline.py::test_029_filename_and_metadata_not_leaked` |
+| 30 | `test_e2e_m1.py::test_model_error_propagates`, `test_sse_errors.py::test_non_stream_failure_still_returns_502`, `tests/test_upstream_errors.py` (не-JSON и ответ без `output`) |
+| 31 | `tests/test_blocklist.py::test_out_of_profile_fields_rejected`, `tests/test_profile_widening.py::test_state_and_identity_fields_still_rejected` |
+| 32 | `tests/test_blocklist.py::test_store_true_message_explains_reason` |
+| 33 | `test_contract_profile.py::test_033_malformed_json_rejected` |
+| 34 | `test_e2e_m1.py::test_no_pii_leak_to_model`, `test_sse.py::test_stream_deltas_contain_markers_not_pii`, `test_sse_restore.py::test_stream_restore_function_call_arguments`, `tests/test_tool_texts.py` (описания функций и тексты схем) |
+| 35 | `test_contract_profile.py::test_035_no_pii_in_service_logs`, `tests/test_log_scrubber.py` (дочерние логгеры и текст исключения) |
+| 36 | `test_isolation_e2e.py::test_036_same_marker_different_users_different_values`, `::test_036_numbering_independent_across_conversations`, `::test_036_users_isolated_in_stream_mode_b` |
+| 37 | `test_isolation_e2e.py::test_037_expired_ttl_marker_unknown_e2e` |
+
+**Итог сверки: реестр 37/37 закрыт.**
+
+## Подключение клиентским SDK (ТЗ п.10)
+
+`test_sdk_protocol.py` — сервис проходит настоящим клиентом OpenAI SDK с
+заменёнными `base_url` и ключом: обычный ответ (`test_sdk_create_returns_typed_response`),
+поток (`test_sdk_stream_deltas_match_final_response`, `test_sdk_stream_restore_mode_b`),
+цикл function calling (`test_sdk_function_call_round_trip`), второй ход диалога
+с возвращённым прошлым ответом (`test_sdk_second_turn_with_echoed_output`).
+Неверный ключ сервиса — `test_e2e_m1.py::test_wrong_service_key_rejected`.
+Сценарий с настоящей моделью Kalitka — `tests/real/test_real_model.py`
+(маркер `real`, запускается с ключами).
+
+Замеры добавленной задержки и памяти — `eval/bench.py` →
+[docs/ml/benchmarks.md](../ml/benchmarks.md).
+
+## Сверх реестра (добавлено при аудите 13.12.2026)
 
 | Тема | Тесты |
 |---|---|
-| /health | `test_health.py` |
-| Заглушка /v1/responses | `test_responses_stub.py` |
-| Контракты: passthrough, восстановление, изоляция | `test_contracts.py` |
-| Файлы: кодировки, DOCX, отказы | `test_files.py` |
-| Хранилище: TTL, изоляция, поиск контекстов | `test_mapping_sqlite.py` |
-| Mock + upstream на реальном HTTP | `tests/integration/` (smoke) |
+| Обход окна модели: персона за 510-м токеном, склейка разрезанных сущностей, предел длины | `tests/test_ner_windowing.py`, `tests/test_ml_local.py` (ml) |
+| Порог уверенности модели, кэш предсказаний | `tests/test_ner_windowing.py` |
+| Режим `ANONGW_NER_SCOPE=full`: словарь правит границы персон, правила страхуют находки модели | `tests/test_hybrid.py` |
+| Ответ модели проходит целиком: рассуждения, отказ, второе сообщение, неизвестный элемент | `tests/test_response_passthrough.py` |
+| Параметры генерации, `strict`, история второго хода, понятные ошибки профиля | `tests/test_profile_widening.py`, `tests/test_blocklist.py` |
+| ПДн в описаниях функций и схемах не уходят модели | `tests/test_tool_texts.py` |
+| 40 000 значений в одном тексте; нумерация и повторы при пакетной записи | `tests/test_store_scale.py` |
+| Маскировка логов для всех логгеров и текста исключений | `tests/test_log_scrubber.py` |
+| Сервис не стартует без чекпойнта или torch | `tests/test_model_startup.py` |
+| Внешняя модель ответила не объектом Responses API | `tests/test_upstream_errors.py` |
+| Dev-метрика обучения считается с маской | `tests/test_bio_pipeline.py::test_masked_predictions_follow_label_mask` |
+| Оценка: утечки и лишняя маскировка, участники без модели | `tests/test_select.py`, `tests/test_real_quality.py` |
 
-## Закрыто на неделе 3 (M1)
-
-| № реестра | Проверка | Тест |
-|---|---|---|
-| 1 | input строка | `test_e2e_m1.py::test_e2e_string_input_anonymized` |
-| 2 | input массив | `test_e2e_m1.py::test_instructions_and_array_input_anonymized` |
-| 3 | instructions с ПДн | там же |
-| 4 | пустой input | `test_contract_profile.py::test_004_empty_input_rejected_with_clear_error` |
-| 7 (non-stream) | объект Response | `test_contract_profile.py::test_007_response_object_contract` |
-| 10 | режим Б в обычном ответе | `test_e2e_restore.py::test_mode_b_restores_original_values` |
-| 13, 14 | неизвестные маркеры | `test_e2e_restore.py::test_mode_b_keeps_unknown_markers`, `test_restore_static.py` |
-| 15 | продолжение нумерации между запросами | `test_e2e_m1.py::test_context_continues_between_requests` |
-| 16 | повторные упоминания — один маркер | `test_contract_profile.py::test_016_repeated_mentions_same_marker` |
-| 23 | TXT в конвейере | `test_e2e_m1.py::test_inline_file_text_anonymized` |
-| 26, 27, 28 | PDF / file_id / изображения | `test_api_files.py`, `test_blocklist.py` |
-| 31, 32 | неподдерживаемое поле / store=true | `test_blocklist.py` |
-| 33 | некорректный JSON | `test_contract_profile.py::test_033_malformed_json_rejected` |
-| 34 | нет ПДн в запросе к модели | `test_e2e_m1.py::test_no_pii_leak_to_model` |
-| 35 (заготовка) | нет ПДн в логах (caplog) | `test_contract_profile.py::test_035_no_pii_in_service_logs` |
-| — | персоны/адреса e2e | `test_e2e_names.py` |
-
-## Закрыто на неделе 4
-
-| № реестра | Проверка | Тест |
-|---|---|---|
-| 24 | DOCX: параграфы и таблицы в конвейере | `test_file_pipeline.py::test_024_docx_pipeline_anonymized` |
-| 25 | TXT CP1251 / UTF-16 через конвейер | `test_file_pipeline.py::test_025_cp1251_file_through_pipeline`, `test_025_utf16_file_through_pipeline` |
-| 29 | имя и метаданные файла не пересылаются | `test_file_pipeline.py::test_029_filename_and_metadata_not_leaked` |
-| 5 | SSE: порядок событий | `test_sse.py::test_005_stream_events_in_order` (+ дельты/согласованность рядом) |
-
-## Закрыто на неделе 5
-
-| № реестра | Проверка | Тест |
-|---|---|---|
-| 9 | разрыв upstream → корректное завершение потока | `test_sse_errors.py::test_009_upstream_failure_completes_stream_with_failed_event` (+ регресс: обычный поток и 502 вне стрима) |
-
-## Закрыто на финальном спринте
-
-| № реестра | Проверка | Тест / артефакт |
-|---|---|---|
-| 34 (дубль) | ПДн нет в запросе к модели | `test_e2e_m1.py`, `test_fc_cycle.py`, `test_sdk_protocol.py::test_sdk_notes_no_pii_upstream` |
-| 10 | работа через OpenAI SDK с изменённым `base_url` | `test_sdk_protocol.py` (non-stream, stream, 401, утечек нет); real-сценарий — `tests/real/test_real_model.py` (маркер `real`, запускается с ключами Kalitka: `pytest -m real`) |
-| 10 (замеры) | добавленная задержка p50/p95 и память | `eval/bench.py` → `docs/ml/benchmarks.md` (1/10/100 КБ, 30 запросов на точку, оборудование зафиксировано) |
-| 8 | отмена клиента завершает поток без зависания | `test_final_gaps.py::test_008_client_cancel_completes_without_hang` |
-| 17 | разные падежи имени → один маркер (e2e) | `test_final_gaps.py::test_017_same_person_different_cases_one_marker` (+ две персоны рядом) |
-| 18 | новый контекст → нумерация с начала | `test_final_gaps.py::test_018_new_context_restarts_numbering` |
-| — | демонстрация | `python -m demo.demo` (6 секций), [docs/demo.md](demo.md) |
-
-**Итог сверки (финальный спринт): реестр 37/37 закрыт.** Natasha (№базлайн Б)
-заменена в сравнении обученной C1 — готовый NER не устанавливался в среду;
-обоснование в [docs/ml/selection.md](../ml/selection.md).
-
-## Требования к каждой проверке при реализации
+## Требования к каждой проверке
 
 1. Известные ПДн фиксируются в тесте как константы; после прогона — их отсутствие
    в `/__recorded` (payload и заголовки) и в захваченном логе.
-2. Каждая проверка идентифицируется номером реестра в имени теста
-   (`test_034_no_pii_in_upstream_request`).
-3. Перед финальным прогоном недели реестр сверяется с фактическим набором тестов;
-   пропуски помечаются и обосновываются.
-
-## Открытые вопросы (к утверждению командой)
-
-- [ ] Категория 35 (логи): формат санитайзера логов — Р1, неделя 8; тест заранее
-  готовим против `caplog`.
-- [ ] Проверки 5–9 (SSE): список событий фиксируем после выбора точной схемы
-  Responses API в пуше 1 недели 4.
-- [ ] Порог «размера буфера» для проверки 12 — Р5, неделя 7.
+2. Проверки реестра идентифицируются номером в имени теста
+   (`test_034_no_pii_in_upstream_request`); позднейшие — по теме.
+3. Реестр сверяется с фактическим набором тестов перед сдачей; эта сверка —
+   таблица выше.

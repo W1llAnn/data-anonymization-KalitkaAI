@@ -67,9 +67,10 @@ async def test_mock_stream_sse_events_order_and_deltas(mock_llm_url: str) -> Non
     deltas = "".join(data["delta"] for name, data in events if name == "response.output_text.delta")
     assert deltas == text
 
-    completed = events[-1][1]
+    completed = events[-1][1]["response"]
     assert completed["status"] == "completed"
     assert completed["output"][0]["content"][0]["text"] == text
+    assert events[-1][0] == "response.completed" == events[-1][1]["type"]
 
 
 async def test_stream_requests_are_recorded(mock_llm_url: str) -> None:

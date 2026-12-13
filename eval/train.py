@@ -13,7 +13,6 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
-import numpy as np
 from torch.utils.data import Dataset
 from transformers import (
     AutoModelForTokenClassification,
@@ -26,7 +25,7 @@ from transformers import (
 )
 
 from eval.bio import LABELS
-from eval.metrics import span_metrics
+from eval.metrics import masked_predictions, span_metrics
 
 # Линейка моделей (training.md §5 + ресерч финального спринта):
 # участник → (модель, lr по протоколу §6)
@@ -63,19 +62,19 @@ class BioDataset(Dataset):
 
 
 def compute_metrics(prediction) -> dict[str, float]:
-    logits = prediction.predictions
-    labels = prediction.label_ids
-    if isinstance(logits, tuple):
-        logits = logits[0]
-    predicted = np.argmax(logits, axis=-1)
-    # на -100-позициях (сабтокены-продолжения, спецтокены) предсказания не сравниваем
-    predicted = np.where(labels == -100, -100, predicted)
-    metrics = span_metrics(labels.tolist(), predicted.tolist())
+    predicted = _predicted_labels(prediction.predictions, prediction.label_ids)
+    metrics = span_metrics(prediction.label_ids.tolist(), predicted)
     return {
         "precision": metrics["macro"]["precision"],
         "recall": metrics["macro"]["recall"],
         "f1": metrics["macro"]["f1"],
     }
+
+
+def _predicted_labels(predictions, label_ids) -> list[list[int]]:
+    """Метки модели на оцениваемых позициях: маска -100 — как в разметке."""
+    logits = predictions[0] if isinstance(predictions, tuple) else predictions
+    return masked_predictions(logits, label_ids)
 
 
 def main() -> None:
@@ -169,10 +168,12 @@ def main() -> None:
 
 
 def _final_metrics(trainer: Trainer, dev_set: BioDataset) -> dict[str, dict[str, float]]:
-    """Финальные span-метрики лучшей модели на dev (по типам + macro)."""
+    """Финальные span-метрики лучшей модели на dev (по типам + macro) — с той же
+    маской, что при отборе чекпойнта (compute_metrics)."""
     prediction = trainer.predict(dev_set)
     return span_metrics(
-        prediction.label_ids.tolist(), np.argmax(prediction.predictions, axis=-1).tolist()
+        prediction.label_ids.tolist(),
+        _predicted_labels(prediction.predictions, prediction.label_ids),
     )
 
 

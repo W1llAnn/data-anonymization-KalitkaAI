@@ -1,0 +1,16 @@
+# Не попадает в контекст сборки образа
+.git
+.venv
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.mypy_cache
+.ruff_cache
+*.db
+*.sqlite
+*.sqlite3
+tmp/
+temp/
+docs/
+demo/
+eval/reports/
