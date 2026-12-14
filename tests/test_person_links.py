@@ -140,6 +140,35 @@ async def test_word_inside_another_word_is_not_a_repeat() -> None:
     assert result.text == "PERSON_1 передать. PERSON_2 позвонить."
 
 
+async def test_markers_in_the_text_are_not_anonymized_again() -> None:
+    """Второй ход диалога: «PERSON_1» и «PHONE_1» в присланном тексте — служебные лексемы.
+    Детектор (так делает модель) срабатывает на них — и маркер получал новый номер (T-068)."""
+    store = InMemoryMappingStore()
+    first = await anonymized("Ивану Петрову", ["Ивану Петрову"], store)
+    text = "PERSON_1 прислал документ, тел. PHONE_1"
+    detector = ScriptedPersons(store, ["PERSON_1", "PHONE_1"])
+
+    result = await detector.anonymize(text, user_id="u", context_id="c")
+
+    assert first.text == "PERSON_1"
+    assert result.text == text
+    assert not result.markers
+    assert detector.spans(text) == []  # и для выбора контекста — те же спаны
+
+
+async def test_span_touching_a_marker_is_cut_at_its_edge() -> None:
+    """Спан, захвативший маркер вместе с настоящим значением: значение закрывается, маркер цел."""
+    detector = ScriptedPersons(
+        InMemoryMappingStore(), ["Ивану Петрову ADDRESS_1", "DOC_ID_1 завтра"]
+    )
+    text = "Ивану Петрову ADDRESS_1, придёт DOC_ID_1 завтра"
+
+    result = await detector.anonymize(text, user_id="u", context_id="c")
+
+    assert result.text == "PERSON_1 ADDRESS_1, придёт DOC_ID_1 PERSON_2"
+    assert [marker.original_value for marker in result.markers] == ["Ивану Петрову", "завтра"]
+
+
 async def test_link_survives_to_the_next_request_of_the_context() -> None:
     store = InMemoryMappingStore()
     first = await anonymized("Младан Каратыгин", ["Младан Каратыгин"], store)

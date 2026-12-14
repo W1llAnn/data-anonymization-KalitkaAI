@@ -80,3 +80,31 @@ async def test_person_beyond_model_window_is_anonymized(tmp_path) -> None:
     assert result.text == _FILLER + "Подпись: PERSON_1."
     assert [marker.original_value for marker in result.markers] == ["Сергей Козлов"]
     assert model.predict(text)[-1].entity_type is EntityType.PERSON
+
+
+@_requires_ml
+async def test_markers_of_previous_turn_are_not_anonymized_again(tmp_path) -> None:
+    """Второй ход диалога: маркер из прошлого ответа — служебная лексема. Модель принимала
+    «PERSON_1» и «PHONE_1» за персоны, и модели уходило «PERSON_2 … PERSON_3» вместо них (T-068)."""
+    from anongw.anonymizer.hybrid import HybridAnonymizer
+    from anongw.anonymizer.ner_model import NerModel
+    from anongw.mapping.sqlite_store import SqliteMappingStore
+
+    anonymizer = HybridAnonymizer(
+        SqliteMappingStore(str(tmp_path / "m.db")),
+        NerModel(str(_CHECKPOINT), threshold=0.7),
+        scope="full",
+    )
+    first = await anonymizer.anonymize("Ивану Петрову", user_id="u", context_id="c")
+    text = f"Уважаемый {first.text}! Телефон для связи PHONE_1."
+
+    # модель срабатывает на обоих маркерах — проверка не пустая
+    assert [(span.entity_type, span.text) for span in anonymizer._spans(text)] == [
+        (EntityType.PERSON, "PERSON_1"),
+        (EntityType.PERSON, "PHONE_1"),
+    ]
+    result = await anonymizer.anonymize(text, user_id="u", context_id="c")
+
+    assert result.text == text
+    assert not result.markers
+    assert anonymizer.spans(text) == []

@@ -77,6 +77,30 @@ async def test_client_is_recreated_after_close(monkeypatch: pytest.MonkeyPatch) 
     assert created[0].is_closed
 
 
+@pytest.mark.parametrize(
+    ("base_url", "trust_env"),
+    [
+        ("http://127.0.0.1:9000", False),
+        ("http://localhost:9000", False),
+        ("https://api.example.com/v1", True),
+    ],
+)
+async def test_loopback_upstream_never_uses_a_proxy(
+    monkeypatch: pytest.MonkeyPatch, base_url: str, trust_env: bool
+) -> None:
+    """Локальная заглушка — напрямую: httpx берёт системный прокси Windows из реестра, не читая
+    список обхода, и запросы к 127.0.0.1 уходили через прокси (T-067)."""
+    created: list[httpx.AsyncClient] = []
+    _upstream(monkeypatch, created)
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")  # закрытый порт: прокси «не работает»
+
+    await HttpxUpstreamClient(Settings(model_base_url=base_url)).create_response(
+        {"model": "m", "input": "текст"}
+    )
+
+    assert created[0]._trust_env is trust_env
+
+
 async def test_shutdown_closes_the_upstream_client() -> None:
     from anongw.app import _lifespan
     from anongw.mapping.store import InMemoryMappingStore

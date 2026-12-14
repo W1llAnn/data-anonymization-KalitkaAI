@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -40,3 +40,16 @@ class Settings(BaseSettings):
 
     # Потоковая подстановка (Р5): предел буфера на разделённые маркеры
     restore_stream_buffer_max: int = Field(default=1024, gt=0)
+
+    @field_validator("service_api_key", "model_api_key")
+    @classmethod
+    def _key_is_ascii(cls, value: str, info: ValidationInfo) -> str:
+        """Оба ключа уходят в заголовок Authorization, а он не принимает не-ASCII: с кириллицей
+        сервис стартовал и падал с 500 на первом запросе — теперь отказ при старте."""
+        if not value.isascii():
+            name = f"ANONGW_{(info.field_name or '').upper()}"
+            raise ValueError(
+                f"{name}: ключ должен состоять из ASCII-символов (латиница, цифры) — "
+                "замените заглушку из .env.example"
+            )
+        return value

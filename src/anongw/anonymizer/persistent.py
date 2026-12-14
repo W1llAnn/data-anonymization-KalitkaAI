@@ -17,10 +17,12 @@ from anongw.anonymizer.normalize import normalize_value
 from anongw.anonymizer.rules import detect
 from anongw.contracts import AnonymizationResult, EntityType, Marker, Span
 from anongw.mapping.context import MarkerNumberingStore
+from anongw.restorer.service import MARKER_RE
 
 _INITIAL = re.compile(r"^[А-ЯЁA-Zа-яёa-z]\.$")  # «М.»
 _PREFIX = 2  # первые буквы слова — ключ поиска персон; формы сверяются дальше
 Tokens = list[tuple[str, str]]  # запись персоны: («word», «Каратыгину»), («initial», «м»)
+_EDGE = " \t\r\n\u00a0,;:()\"'«»"  # снято с краёв спана, обрезанного по маркеру
 
 
 def _parts(value: str) -> Tokens:
@@ -134,6 +136,39 @@ class PersonIndex:
         return matches[0] if len(matches) == 1 else None
 
 
+def outside_markers(text: str, spans: list[Span]) -> list[Span]:
+    """Маркеры в присланном тексте — служебные лексемы сервиса (прошлый ход диалога), их нельзя
+    маркировать заново: модель принимала их за персоны — целиком или по одному слову типа — и
+    «Уважаемый PERSON_1! Телефон для связи PHONE_1.» уходило модели как «…PERSON_2! …PERSON_3.»,
+    а после подстановки клиент получал маркеры вместо значений. Часть спана, попавшая на маркер,
+    отбрасывается; от остатка отрезаются пробелы и знаки; спан целиком внутри маркера исчезает."""
+    occupied = [match.span() for match in MARKER_RE.finditer(text)]
+    if not occupied:
+        return spans
+    kept: list[Span] = []
+    for span in spans:
+        pieces: list[tuple[int, int]] = [(span.start, span.end)]
+        for mark_start, mark_end in occupied:
+            remaining: list[tuple[int, int]] = []
+            for start, end in pieces:
+                if start >= mark_end or end <= mark_start:  # этот маркер не задет
+                    remaining.append((start, end))
+                    continue
+                if start < mark_start:
+                    remaining.append((start, mark_start))
+                if end > mark_end:
+                    remaining.append((mark_end, end))
+            pieces = remaining
+        for start, end in pieces:
+            value = text[start:end]
+            left = len(value) - len(value.lstrip(_EDGE))
+            right = len(value.rstrip(_EDGE))
+            if left < right:
+                start, end = start + left, start + right
+                kept.append(Span(start, end, span.entity_type, text[start:end]))
+    return kept
+
+
 class PersistentAnonymizer:
     """Правила (строгие форматы + адреса + словарь имён) + хранилище."""
 
@@ -149,12 +184,13 @@ class PersistentAnonymizer:
 
     def spans(self, text: str) -> list[Span]:
         """Публичный доступ к спанам — вход resolve_context (консистентность)."""
-        return self._spans(text)
+        return outside_markers(text, self._spans(text))
 
     async def find_spans(self, text: str) -> list[Span]:
         """Спаны вне цикла событий: с моделью детекция идёт секунды, и всё это время
         цикл должен обслуживать другие запросы (health, короткие тексты)."""
-        return await asyncio.to_thread(self._spans, text)
+        spans = await asyncio.to_thread(self._spans, text)
+        return outside_markers(text, spans)
 
     async def anonymize(self, text: str, *, user_id: str, context_id: str) -> AnonymizationResult:
         spans = await self.find_spans(text)

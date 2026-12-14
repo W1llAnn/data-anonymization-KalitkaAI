@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -32,7 +33,9 @@ class HttpxUpstreamClient:
         моделью — ещё и TLS-рукопожатие. На каждом запросе то и другое не нужно.
         """
         if self._client is None:
-            self._client = httpx.AsyncClient(timeout=self._timeout)
+            self._client = httpx.AsyncClient(
+                timeout=self._timeout, trust_env=not _is_loopback(self._base_url)
+            )
         return self._client
 
     async def aclose(self) -> None:
@@ -78,6 +81,15 @@ class HttpxUpstreamClient:
                     yield line
         except httpx.HTTPError as exc:
             raise UpstreamError(f"Ошибка внешней модели: {exc}") from exc
+
+
+def _is_loopback(base_url: str) -> bool:
+    """Локальная заглушка модели — всегда напрямую.
+
+    httpx берёт системный прокси Windows из реестра, не читая список обхода: запросы
+    к 127.0.0.1 уходили через прокси и рвались, когда прокси-приложение не работало.
+    """
+    return urlsplit(base_url).hostname in {"localhost", "127.0.0.1", "::1"}
 
 
 def _response_object(response: httpx.Response) -> dict[str, Any]:
