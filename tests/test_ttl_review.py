@@ -92,6 +92,46 @@ async def test_ttl_loop_logs_removed_count(tmp_path, caplog: pytest.LogCaptureFi
     assert "удалено записей — 1" in caplog.text
 
 
+async def test_shutdown_closes_the_mapping_store(tmp_path) -> None:
+    """При выключении соединение с базой закрывается: иначе файл занят до выхода процесса."""
+    import sqlite3
+    from types import SimpleNamespace
+
+    from anongw.app import _lifespan
+
+    store = SqliteMappingStore(str(tmp_path / "m.db"))
+    state = SimpleNamespace(
+        ner_model=None,
+        mapping_store=store,
+        settings=SimpleNamespace(cleanup_interval_seconds=3600),
+        upstream=SimpleNamespace(),  # без aclose — каркасной реализации закрывать нечего
+    )
+
+    async with _lifespan(SimpleNamespace(state=state)):  # type: ignore[arg-type]
+        with store._lock:
+            store._conn.execute("SELECT COUNT(*) FROM mappings")
+
+    with pytest.raises(sqlite3.ProgrammingError):
+        store._conn.execute("SELECT 1")
+
+
+async def test_shutdown_tolerates_store_without_close() -> None:
+    from types import SimpleNamespace
+
+    from anongw.app import _lifespan
+    from anongw.mapping.store import InMemoryMappingStore
+
+    state = SimpleNamespace(
+        ner_model=None,
+        mapping_store=InMemoryMappingStore(),
+        settings=SimpleNamespace(cleanup_interval_seconds=3600),
+        upstream=SimpleNamespace(),
+    )
+
+    async with _lifespan(SimpleNamespace(state=state)):  # type: ignore[arg-type]
+        pass
+
+
 def test_settings_reject_non_positive_ttl() -> None:
     with pytest.raises(ValidationError):
         Settings(mapping_ttl_hours=0)

@@ -1,6 +1,12 @@
 services:
   anongw:
-    build: .
+    build:
+      context: .
+      # Цель ml — зависимости локальной модели (torch, transformers) и чекпойнт:
+      # сервис работает с моделью (ANONGW_NER_MODEL_PATH ниже)
+      target: ml
+      args:
+        EXTRAS: ml
     ports:
       # Хост-порты настраиваются переменными: ANONGW_PORT / MOCK_PORT (конфликты с другими проектами)
       - "${ANONGW_PORT:-8000}:8000"
@@ -8,8 +14,13 @@ services:
       ANONGW_MODEL_BASE_URL: http://mock-llm:9000
       ANONGW_SERVICE_API_KEY: dev-service-key
       ANONGW_MODEL_API_KEY: dev-model-key
-      # Прод-режим: обезличивание обученной моделью (персоны/адреса)
-      ANONGW_NER_MODEL_PATH: /app/models/rub-v1
+      ANONGW_NER_MODEL_PATH: /app/models/pii-v2
+      # Схема включения модели. full — рекомендуемая: модель по всем пяти типам,
+      # правила страхуют, словарь имён правит границы персон; проходит пороги ТЗ
+      # на всех наборах измерения (docs/training.md §10–11).
+      # persons — прежняя схема: модель добавляет персоны и адреса сверх находок правил.
+      # Переопределяется переменной окружения или .env: ANONGW_NER_SCOPE=persons
+      ANONGW_NER_SCOPE: ${ANONGW_NER_SCOPE:-full}
     depends_on:
       mock-llm:
         condition: service_healthy
@@ -26,7 +37,9 @@ services:
       retries: 5
 
   mock-llm:
-    build: .
+    build:
+      context: .
+      target: rules # без torch и чекпойнта: заглушке модель не нужна
     command: python -m uvicorn tests.mock_llm.app:app --host 0.0.0.0 --port 9000
     ports:
       - "${MOCK_PORT:-9000}:9000"

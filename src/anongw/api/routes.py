@@ -14,17 +14,8 @@ from anongw.api.pipeline import (
     build_model_payload,
     collect_input_markers,
     collect_normalized_values,
-    llm_answer_text,
-    llm_function_calls,
 )
-from anongw.api.schemas import (
-    FunctionCallItem,
-    OutputMessage,
-    OutputTextPart,
-    ResponseObject,
-    ResponsesApiRequest,
-    Usage,
-)
+from anongw.api.schemas import ResponsesApiRequest
 from anongw.contracts import UpstreamError
 from anongw.mapping.context import resolve_context
 
@@ -32,20 +23,40 @@ router = APIRouter()
 
 
 def _sse_failed_event(model: str, message: str) -> str:
-    """Событие response.failed — корректное завершение потока при ошибке модели."""
+    """Событие response.failed — корректное завершение потока при ошибке модели.
+
+    Формат по спецификации: объект ответа вложен в response и несёт все
+    обязательные поля — клиентские SDK разбирают его без ошибок.
+    """
     data = {
         "type": "response.failed",
+        "sequence_number": 0,
         "response": {
             "id": f"resp_{uuid.uuid4().hex[:24]}",
             "object": "response",
             "created_at": int(time.time()),
             "status": "failed",
+            "error": {"message": message, "type": "upstream_error"},
+            "incomplete_details": None,
+            "instructions": None,
+            "max_output_tokens": None,
             "model": model,
             "output": [],
-            "error": {"message": message, "type": "upstream_error"},
+            "parallel_tool_calls": False,
+            "previous_response_id": None,
+            "reasoning": {"effort": None, "summary": None},
+            "store": False,
+            "temperature": None,
+            "text": {"format": {"type": "text"}},
+            "tool_choice": "auto",
+            "tools": [],
+            "top_p": None,
+            "truncation": "disabled",
+            "usage": None,
+            "user": None,
         },
     }
-    return f"event: response.failed\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+    return f"event: response.failed\ndata: {json.dumps(data, ensure_ascii=False)}\n"
 
 
 @router.get("/health")
@@ -122,57 +133,19 @@ async def create_response(body: ResponsesApiRequest, request: Request) -> Respon
 
     llm_response = await state.upstream.create_response(payload)
 
-    # Вызовы функций из ответа модели пересылаются с сохранением id/call_id/name;
-    # arguments содержат маркеры (модель видит только их).
-    output_items: list[OutputMessage | FunctionCallItem] = [
-        FunctionCallItem(
-            id=str(item["id"]),
-            type="function_call",
-            call_id=str(item["call_id"]),
-            name=str(item["name"]),
-            arguments=str(item.get("arguments", "{}")),
-            status="completed",
-        )
-        for item in llm_function_calls(llm_response)
-    ]
-
-    answer = llm_answer_text(llm_response)
-
+    # Ответ внешней модели проходит целиком: элементы output, их порядок, id,
+    # статус и usage — как есть (второе сообщение, отказ, рассуждения не теряются).
+    #
     # Два режима (ТЗ п.3): А — маркеры сохраняются (по умолчанию);
-    # Б — обратная подстановка исходных значений в разрешённые текстовые поля:
-    # текст сообщения и строковые значения JSON-аргументов fc-элементов.
+    # Б — обратная подстановка исходных значений в текстовые поля: текст и отказ
+    # сообщения, строковые значения JSON-аргументов вызовов функций (ТЗ п.6),
+    # тексты рассуждений. Аргументы содержат только маркеры: модель видела лишь их.
     # Неизвестные маркеры не восстанавливаются (Restorer передаёт их как есть).
     if restore_requested:
-        from anongw.api.pipeline import restore_json
+        from anongw.api.pipeline import restored_response
 
-        answer = await state.restorer.restore(answer, user_id=user_id, context_id=context_id)
-        for item in output_items:
-            if isinstance(item, FunctionCallItem):
-                item.arguments = await restore_json(
-                    item.arguments,
-                    lambda text: state.restorer.restore(
-                        text, user_id=user_id, context_id=context_id
-                    ),
-                )
+        async def restore(text: str) -> str:
+            return await state.restorer.restore(text, user_id=user_id, context_id=context_id)
 
-    if answer or not output_items:
-        output_items.insert(
-            0,
-            OutputMessage(
-                id="msg_1",
-                type="message",
-                role="assistant",
-                status="completed",
-                content=[OutputTextPart(type="output_text", text=answer)],
-            ),
-        )
-
-    usage_raw = llm_response.get("usage")
-    usage = Usage(**usage_raw) if isinstance(usage_raw, dict) else None
-    response = ResponseObject(
-        status="completed",
-        model=body.model,
-        output=output_items,
-        usage=usage,
-    )
-    return JSONResponse(response.model_dump())
+        llm_response = await restored_response(llm_response, restore)
+    return JSONResponse(llm_response)

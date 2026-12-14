@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import copy
 import re
 
 from anongw.contracts import MappingStore
@@ -39,6 +40,13 @@ class StreamingRestorer:
         self._context_id = context_id
         self._max_buffer = max_buffer
         self._pending = ""
+
+    def fresh(self) -> StreamingRestorer:
+        """Пустой буфер для отдельного текстового потока того же запроса
+        (в ответе их несколько: текст сообщения, аргументы вызова, рассуждения)."""
+        clone = copy.copy(self)
+        clone._pending = ""
+        return clone
 
     async def full_restore(self, text: str) -> str:
         """Восстановление полного текста (для output_text.done / response.completed)."""

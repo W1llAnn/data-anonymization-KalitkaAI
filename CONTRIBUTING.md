@@ -5,10 +5,11 @@
 ```bash
 python -m venv .venv
 source .venv/Scripts/activate        # Windows (Git Bash); .venv\Scripts\Activate.ps1 в PowerShell
-pip install -e ".[dev]"
+pip install -e ".[dev]"          # с локальной моделью: ".[dev,ml]"
 
 pytest -q                            # тесты
-ruff check src tests                 # линтер
+ruff check src tests dataset eval demo   # линтер (пути — как в CI)
+ruff format --check src tests dataset eval demo
 mypy                                 # типы
 ```
 

@@ -72,9 +72,39 @@ async def test_stream_completed_consistent_with_deltas(service_client: AsyncClie
     events = _parse_sse(response.text)
 
     deltas = "".join(data["delta"] for name, data in events if name == "response.output_text.delta")
-    completed = events[-1][1]
+    completed = events[-1][1]["response"]  # итоговый объект вложен в response.completed
     completed_text = completed["output"][0]["content"][0]["text"]
     assert deltas == completed_text == text
+    assert completed["status"] == "completed"
+
+
+async def test_stream_events_follow_responses_api_spec(service_client: AsyncClient) -> None:
+    """Имена событий, вложенность и нумерация — как в Responses API: клиентские SDK
+    разбирают поток без оговорок."""
+    response = await service_client.post(
+        "/v1/responses", json={"model": "mock-echo", "input": "текст", "stream": True}
+    )
+    events = _parse_sse(response.text)
+    names = [name for name, _ in events]
+
+    assert names == [
+        "response.created",
+        "response.in_progress",
+        "response.output_item.added",
+        "response.content_part.added",
+        "response.output_text.delta",
+        "response.output_text.done",
+        "response.content_part.done",
+        "response.output_item.done",
+        "response.completed",
+    ]
+    for name, data in events:
+        assert data["type"] == name  # имя события и type в данных совпадают
+    assert [data["sequence_number"] for _, data in events] == list(range(len(events)))
+    assert events[0][1]["response"]["status"] == "in_progress"
+    delta = events[4][1]
+    assert delta["item_id"] == "msg_1"
+    assert delta["output_index"] == 0 and delta["content_index"] == 0
 
 
 async def test_stream_with_restore_works(service_client: AsyncClient) -> None:

@@ -8,12 +8,16 @@
   - память: пик аллокаций Python (tracemalloc) и RSS процесса при запросах
     через сервис.
 
-Запуск: python -m eval.bench  →  таблица в docs/ml/benchmarks.md.
+Запуск: python -m eval.bench [--out файл]  →  отчёт в stdout; с --out — ещё и в файл.
+docs/ml/benchmarks.md скрипт не перезаписывает: таблица раздела 1 перенесена туда из
+этого отчёта, а разделы 2–3 (детектор с моделью, Docker) сделаны другими замерами.
 """
 
 from __future__ import annotations
 
+import argparse
 import platform
+import socket
 import threading
 import time
 import tracemalloc
@@ -30,18 +34,26 @@ N_REQUESTS = 30
 SIZES = {"1 КБ": 1024, "10 КБ": 10 * 1024, "100 КБ": 100 * 1024}
 
 
-def _start(app, port: int) -> uvicorn.Server:
-    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="critical")
-    server = uvicorn.Server(config)
-    threading.Thread(target=server.run, daemon=True).start()
-    import time as time_mod
-
-    deadline = time_mod.monotonic() + 10.0
-    while not server.started and time_mod.monotonic() < deadline:
-        time_mod.sleep(0.05)
+def _start(app) -> tuple[uvicorn.Server, threading.Thread, int]:
+    """Приложение на свободном порту (выбирает система): фиксированный может быть занят."""
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    port = listener.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(app, log_level="critical"))
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 30.0
+    while not server.started and not server.should_exit and time.monotonic() < deadline:
+        time.sleep(0.05)
     if not server.started:
         raise RuntimeError("сервер не поднялся")
-    return server
+    return server, thread, port
+
+
+def _stop(server: uvicorn.Server, thread: threading.Thread) -> None:
+    """Останавливает приложение и ждёт выключения: пока сервис жив, база соответствий занята."""
+    server.should_exit = True
+    thread.join(timeout=60.0)
 
 
 def _measure(
@@ -63,15 +75,23 @@ def _percentile(values: list[float], share: float) -> float:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Замер добавленной задержки и памяти сервиса")
+    parser.add_argument("--out", type=Path, default=None, help="сохранить отчёт в файл")
+    args = parser.parse_args()
+
     import os
+    import shutil
     import tempfile
 
-    os.environ["ANONGW_MAPPING_DB_PATH"] = tempfile.mktemp(suffix=".db")
-    os.environ["ANONGW_MODEL_BASE_URL"] = "http://127.0.0.1:9001"
+    folder = tempfile.mkdtemp(prefix="anongw-bench-")
+    os.environ["ANONGW_MAPPING_DB_PATH"] = os.path.join(folder, "mapping.db")
     os.environ["ANONGW_SERVICE_API_KEY"] = "bench-key"
 
-    mock_server = _start(mock_app(), 9001)
-    service_server = _start(create_app(), 9000)
+    mock_server, mock_thread, mock_port = _start(mock_app())
+    os.environ["ANONGW_MODEL_BASE_URL"] = f"http://127.0.0.1:{mock_port}"
+    service_server, service_thread, service_port = _start(create_app())
+    service_url = f"http://127.0.0.1:{service_port}/v1/responses"
+    mock_url = f"http://127.0.0.1:{mock_port}/v1/responses"
 
     headers = {"Authorization": "Bearer bench-key"}
     rows: list[dict[str, object]] = []
@@ -79,13 +99,11 @@ def main() -> None:
     with httpx.Client(timeout=60.0) as client:
         # прогрев
         client.post(
-            "http://127.0.0.1:9000/v1/responses",
+            service_url,
             json={"model": "mock-echo", "input": "текст"},
             headers=headers,
         )
-        client.post(
-            "http://127.0.0.1:9001/v1/responses", json={"model": "mock-echo", "input": "текст"}
-        )
+        client.post(mock_url, json={"model": "mock-echo", "input": "текст"})
 
         process = psutil.Process()
         rss_before = process.memory_info().rss / (1024 * 1024)
@@ -94,12 +112,10 @@ def main() -> None:
             filler = "Запись о ходе работ номер 12345. " * (size // 32)
             payload = {"model": "mock-echo", "input": filler}
 
-            direct = _measure("http://127.0.0.1:9001/v1/responses", client, payload, N_REQUESTS)
+            direct = _measure(mock_url, client, payload, N_REQUESTS)
 
             tracemalloc.start()
-            through = _measure(
-                "http://127.0.0.1:9000/v1/responses", client, payload, N_REQUESTS, headers
-            )
+            through = _measure(service_url, client, payload, N_REQUESTS, headers)
             _, peak = tracemalloc.get_traced_memory()
             tracemalloc.stop()
 
@@ -118,8 +134,9 @@ def main() -> None:
 
         rss_after = process.memory_info().rss / (1024 * 1024)
 
-    mock_server.should_exit = True
-    service_server.should_exit = True
+    _stop(mock_server, mock_thread)
+    _stop(service_server, service_thread)
+    shutil.rmtree(folder, ignore_errors=True)
 
     equipment = (
         f"{platform.machine()}, {platform.processor() or platform.cpu_arch()}; "
@@ -158,11 +175,11 @@ def main() -> None:
         "  верхняя оценка рабочих структур на запрос 100 КБ.",
     ]
 
-    out = Path("docs/ml/benchmarks.md")
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text("\n".join(lines), encoding="utf-8", newline="\n")
     print("\n".join(lines))
-    print(f"\n→ {out}")
+    if args.out is not None:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text("\n".join(lines), encoding="utf-8", newline="\n")
+        print(f"\n→ {args.out}")
 
 
 if __name__ == "__main__":

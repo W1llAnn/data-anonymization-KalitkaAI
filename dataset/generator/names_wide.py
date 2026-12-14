@@ -56,6 +56,16 @@ def _decline(word: str, case: str) -> str:
     return word
 
 
+def decline(word: str, case: str) -> str:
+    """Падежная форма слова с сохранением регистра — для шаблонов разнообразия (v5)."""
+    return _decline(word, case)
+
+
+def corpus() -> tuple[list[str], list[str], list[str]]:
+    """Списки корпуса: мужские фамилии, мужские имена, женские имена."""
+    return _SURNAMES, _MALE_NAMES, _FEMALE_NAMES
+
+
 def male_patronymic(male_name: str) -> str | None:
     if male_name in _PATR_SPECIAL:
         return _PATR_SPECIAL[male_name]

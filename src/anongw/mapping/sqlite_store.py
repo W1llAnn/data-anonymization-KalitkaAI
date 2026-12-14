@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -21,10 +22,29 @@ _COLUMNS = (
     "user_id, context_id, marker, entity_type, original_value, "
     "normalized_value, created_at, expires_at"
 )
+_INSERT = f"INSERT OR REPLACE INTO mappings ({_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+# У sqlite3 есть предел числа переменных в одном запросе (32766, в старых сборках
+# 999): списки в IN (…) идут порциями
+_CHUNK = 900
 
 
 def _utcnow() -> datetime:
     return datetime.now(UTC)
+
+
+def _chunks(values: list) -> Iterator[list]:
+    for start in range(0, len(values), _CHUNK):
+        yield values[start : start + _CHUNK]
+
+
+def _highest_number(markers: Iterable[tuple[str, str]]) -> dict[str, int]:
+    """Максимальный номер маркера по типу: (marker, entity_type) → старт нумерации."""
+    highest: dict[str, int] = {}
+    for marker, entity_type in markers:
+        suffix = marker.rsplit("_", 1)[-1]
+        if suffix.isdigit():
+            highest[entity_type] = max(highest.get(entity_type, 0), int(suffix))
+    return highest
 
 
 class SqliteMappingStore:
@@ -57,33 +77,34 @@ class SqliteMappingStore:
         return self._marker_of(row) if row is not None else None
 
     async def put(self, user_id: str, context_id: str, marker: Marker) -> None:
-        now = _utcnow()
-        with self._lock:
-            self._conn.execute(
-                f"INSERT OR REPLACE INTO mappings ({_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    user_id,
-                    context_id,
-                    marker.marker,
-                    str(marker.entity_type),
-                    marker.original_value,
-                    marker.normalized_value,
-                    now.isoformat(),
-                    (now + self._ttl).isoformat(),
-                ),
-            )
-            self._conn.commit()
+        await self.put_many(user_id, context_id, [marker])
 
     async def get_by_value(
         self, user_id: str, context_id: str, normalized_value: str
     ) -> Marker | None:
         """Маркер по нормализованному значению — для повторных упоминаний (Р2)."""
-        query = f"SELECT {_COLUMNS} FROM mappings WHERE user_id = ? AND context_id = ? AND normalized_value = ? AND expires_at > ?"  # noqa: E501
+        return (await self.get_by_values(user_id, context_id, [normalized_value])).get(
+            normalized_value
+        )
+
+    async def get_by_values(
+        self, user_id: str, context_id: str, normalized_values: list[str]
+    ) -> dict[str, Marker]:
+        """Маркеры по списку значений одним проходом: значение → маркер."""
+        found: dict[str, Marker] = {}
         with self._lock:
-            row = self._conn.execute(
-                query, (user_id, context_id, normalized_value, _utcnow().isoformat())
-            ).fetchone()
-        return self._marker_of(row) if row is not None else None
+            now = _utcnow().isoformat()
+            for chunk in _chunks(list(dict.fromkeys(normalized_values))):
+                placeholders = ",".join("?" for _ in chunk)
+                query = (
+                    f"SELECT {_COLUMNS} FROM mappings "
+                    "WHERE user_id = ? AND context_id = ? "
+                    f"AND normalized_value IN ({placeholders}) AND expires_at > ?"
+                )
+                rows = self._conn.execute(query, [user_id, context_id, *chunk, now]).fetchall()
+                for row in rows:
+                    found[row["normalized_value"]] = self._marker_of(row)
+        return found
 
     async def list_context(self, user_id: str, context_id: str) -> list[Marker]:
         """Все живые маркеры контекста — для консистентности частичных повторов."""
@@ -106,17 +127,22 @@ class SqliteMappingStore:
         """
         if not normalized_values:
             return {}
-        placeholders = ",".join("?" for _ in normalized_values)
-        query = (
-            f"SELECT context_id, COUNT(DISTINCT normalized_value) AS hits "
-            f"FROM mappings "
-            f"WHERE user_id = ? AND normalized_value IN ({placeholders}) AND expires_at > ? "
-            f"GROUP BY context_id"
-        )
-        params: list[str] = [user_id, *normalized_values, _utcnow().isoformat()]
+        hits: dict[str, int] = {}
         with self._lock:
-            rows = self._conn.execute(query, params).fetchall()
-        return {row["context_id"]: int(row["hits"]) for row in rows}
+            now = _utcnow().isoformat()
+            for chunk in _chunks(list(dict.fromkeys(normalized_values))):
+                placeholders = ",".join("?" for _ in chunk)
+                query = (
+                    "SELECT context_id, COUNT(DISTINCT normalized_value) AS hits "
+                    "FROM mappings "
+                    f"WHERE user_id = ? AND normalized_value IN ({placeholders}) "
+                    "AND expires_at > ? "
+                    "GROUP BY context_id"
+                )
+                rows = self._conn.execute(query, [user_id, *chunk, now]).fetchall()
+                for row in rows:
+                    hits[row["context_id"]] = hits.get(row["context_id"], 0) + int(row["hits"])
+        return hits
 
     async def find_contexts_by_markers(
         self, user_id: str, markers: list[str]
@@ -124,17 +150,21 @@ class SqliteMappingStore:
         """Контексты по маркерам из истории клиента (restore-режим, ТЗ п.6)."""
         if not markers:
             return []
-        placeholders = ",".join("?" for _ in markers)
-        query = (
-            "SELECT context_id, COUNT(DISTINCT marker) AS hits "
-            "FROM mappings "
-            f"WHERE user_id = ? AND marker IN ({placeholders}) AND expires_at > ? "
-            "GROUP BY context_id"
-        )
-        params: list[str] = [user_id, *markers, _utcnow().isoformat()]
+        hits: dict[str, int] = {}
         with self._lock:
-            rows = self._conn.execute(query, params).fetchall()
-        return [(row["context_id"], int(row["hits"])) for row in rows]
+            now = _utcnow().isoformat()
+            for chunk in _chunks(list(dict.fromkeys(markers))):
+                placeholders = ",".join("?" for _ in chunk)
+                query = (
+                    "SELECT context_id, COUNT(DISTINCT marker) AS hits "
+                    "FROM mappings "
+                    f"WHERE user_id = ? AND marker IN ({placeholders}) AND expires_at > ? "
+                    "GROUP BY context_id"
+                )
+                rows = self._conn.execute(query, [user_id, *chunk, now]).fetchall()
+                for row in rows:
+                    hits[row["context_id"]] = hits.get(row["context_id"], 0) + int(row["hits"])
+        return list(hits.items())
 
     async def latest_created_at(self, user_id: str, context_id: str) -> str | None:
         """Последняя активность контекста — тай-брейк resolve_context."""
@@ -145,20 +175,48 @@ class SqliteMappingStore:
             ).fetchone()
         return row["ts"] if row is not None else None
 
-    async def next_marker_number(self, user_id: str, context_id: str, entity_type: str) -> int:
-        """Следующий свободный номер маркера типа в контексте (сквозная нумерация)."""
+    async def max_marker_numbers(
+        self, user_id: str, context_id: str, entity_types: list[str]
+    ) -> dict[str, int]:
+        """Максимальный номер маркера по каждому типу — старт сквозной нумерации."""
+        if not entity_types:
+            return {}
+        placeholders = ",".join("?" for _ in entity_types)
         with self._lock:
             rows = self._conn.execute(
-                "SELECT marker FROM mappings "
-                "WHERE user_id = ? AND context_id = ? AND entity_type = ?",
-                (user_id, context_id, entity_type),
+                "SELECT marker, entity_type FROM mappings "
+                f"WHERE user_id = ? AND context_id = ? AND entity_type IN ({placeholders})",
+                [user_id, context_id, *entity_types],
             ).fetchall()
-        numbers = [
-            int(row["marker"].rsplit("_", 1)[1])
-            for row in rows
-            if row["marker"].rsplit("_", 1)[-1].isdigit()
+        return _highest_number((row["marker"], row["entity_type"]) for row in rows)
+
+    async def next_marker_number(self, user_id: str, context_id: str, entity_type: str) -> int:
+        """Следующий свободный номер маркера типа в контексте (сквозная нумерация)."""
+        highest = await self.max_marker_numbers(user_id, context_id, [entity_type])
+        return highest.get(entity_type, 0) + 1
+
+    async def put_many(self, user_id: str, context_id: str, markers: list[Marker]) -> None:
+        """Пакетная запись: одна транзакция на все маркеры запроса."""
+        if not markers:
+            return
+        now = _utcnow()
+        created_at, expires_at = now.isoformat(), (now + self._ttl).isoformat()
+        rows = [
+            (
+                user_id,
+                context_id,
+                marker.marker,
+                str(marker.entity_type),
+                marker.original_value,
+                marker.normalized_value,
+                created_at,
+                expires_at,
+            )
+            for marker in markers
         ]
-        return max(numbers, default=0) + 1
+        with self._lock:
+            self._conn.executemany(_INSERT, rows)
+            self._conn.commit()
 
     async def cleanup_expired(self) -> int:
         with self._lock:

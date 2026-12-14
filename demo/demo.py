@@ -16,8 +16,6 @@ import httpx
 import uvicorn
 from tests.mock_llm.app import create_app as mock_app
 
-from anongw.app import create_app
-
 SECTION = "\n=== {} ==="
 
 
@@ -33,15 +31,26 @@ def main() -> None:
     import tempfile
 
     os.environ["ANONGW_MAPPING_DB_PATH"] = tempfile.mktemp(suffix=".db")
+    real_model = (
+        "ANONGW_MODEL_BASE_URL" in os.environ
+    )  # реальная модель задана переменными окружения
+    if not real_model:
+        # заглушке подходит любой ключ; свои значения не дают локальному .env с заглушками из
+        # .env.example (кириллица — заголовок не примет) сломать демонстрацию
+        os.environ["ANONGW_SERVICE_API_KEY"] = "demo-service-key"
+        os.environ["ANONGW_MODEL_API_KEY"] = "demo-model-key"
     os.environ.setdefault("ANONGW_MODEL_BASE_URL", "http://127.0.0.1:9201")
     os.environ.setdefault("ANONGW_SERVICE_API_KEY", "demo-service-key")
+
+    from anongw.app import create_app  # приложение читает настройки при импорте — после ключей
 
     mock_server = _start(mock_app(), 9201)
     service = _start(create_app(), 9200)
     base = "http://127.0.0.1:9200"
     headers = {"Authorization": f"Bearer {os.environ['ANONGW_SERVICE_API_KEY']}"}
 
-    with httpx.Client(timeout=60.0) as http:
+    # демонстрация ходит только на 127.0.0.1 — напрямую, без системного прокси
+    with httpx.Client(timeout=60.0, trust_env=False) as http:
         print(SECTION.format("1. Обычный запрос: ПДн заменяются маркерами"))
         response = http.post(
             f"{base}/v1/responses",
@@ -52,7 +61,7 @@ def main() -> None:
         print(
             "У модели: ",
             json.dumps(
-                httpx.post(
+                http.post(
                     f"{os.environ['ANONGW_MODEL_BASE_URL']}/v1/responses",
                     json={"probe": 1},
                 ).status_code
@@ -105,7 +114,7 @@ def main() -> None:
         print("function_call:", fc["name"], fc["arguments"])
 
         print(SECTION.format("5. SSE-стриминг с подстановкой"))
-        with httpx.stream(
+        with http.stream(
             "POST",
             f"{base}/v1/responses",
             json={"model": "mock-echo", "input": "PERSON_1 прислал документ", "stream": True},

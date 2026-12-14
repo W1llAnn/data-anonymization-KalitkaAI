@@ -38,6 +38,38 @@ def test_random_words_not_address() -> None:
     assert detect("Городская стража дома 7") == []
 
 
+def test_abbreviation_never_starts_inside_a_word() -> None:
+    """Сокращение адреса — только на границе слова: «Олег Тихонов» — не «г Тихонов»."""
+    from anongw.anonymizer.rules import detect_addresses
+
+    assert detect_addresses("Я, Олег Тихонов, доверяю") == []
+    assert detect_addresses("Помощь Игорь оказал вовремя") == []
+    assert _types("Я, Олег Тихонов, паспорт 4510 123456") == [EntityType.PERSON, EntityType.DOC_ID]
+
+
+def test_hyphenated_city_and_street_detected_whole() -> None:
+    """«Санкт-Петербург» не обрывается на дефисе — адрес маскируется целиком."""
+    text = "Адрес: г. Санкт-Петербург, ул. Садовая-Суконная, д. 5"
+    spans = detect(text)
+    assert _types(text) == [EntityType.ADDRESS]
+    assert spans[0].text == "г. Санкт-Петербург, ул. Садовая-Суконная, д. 5"
+
+    text = "Проживает: г. Ростов-на-Дону, ул. Мира, д. 3"
+    assert detect(text)[0].text == "г. Ростов-на-Дону, ул. Мира, д. 3"
+
+
+def test_compound_city_names_detected_whole() -> None:
+    """«Нижний Новгород», «Старый Оскол», «Сергиев Посад» — одно название: адрес не
+    обрывается на первом слове. Однословный город не прилипает к следующему слову."""
+    text = "Проживает: г. Нижний Новгород, ул. Мира, д. 7"
+    assert detect(text)[0].text == "г. Нижний Новгород, ул. Мира, д. 7"
+    assert detect("Адрес: г. Старый Оскол, д. 3")[0].text == "г. Старый Оскол, д. 3"
+    assert detect("по адресу Сергиев Посад, д. 3")[0].text == "Сергиев Посад, д. 3"
+    assert detect("г. Минеральные Воды, д. 2")[0].text == "г. Минеральные Воды, д. 2"
+
+    assert detect("Адрес: г. Красноярск, д. 3")[0].text == "г. Красноярск, д. 3"
+
+
 # --- Персоны ---
 
 

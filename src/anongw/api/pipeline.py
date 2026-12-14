@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -11,9 +12,15 @@ from anongw.anonymizer.rules import detect
 from anongw.api.schemas import (
     FunctionCallInputItem,
     FunctionCallOutputItem,
+    FunctionTool,
     InputFilePart,
     InputItem,
     InputTextPart,
+    MessageItem,
+    OutputTextPart,
+    ReasoningInputItem,
+    ReasoningText,
+    RefusalPart,
     ResponsesApiRequest,
 )
 from anongw.contracts import Anonymizer, FileExtractor
@@ -32,7 +39,8 @@ async def collect_input_markers(
 
 
 async def collect_input_texts(request: ResponsesApiRequest, extractor: FileExtractor) -> list[str]:
-    """Все тексты запроса, включая содержимое fc-элементов (файлы — до модели)."""
+    """Все тексты запроса: input (включая содержимое fc-элементов, файлы — до
+    модели), instructions, описания функций и тексты схем (параметров, формата)."""
     texts: list[str] = []
     if isinstance(request.input, str):
         texts.append(request.input)
@@ -41,6 +49,12 @@ async def collect_input_texts(request: ResponsesApiRequest, extractor: FileExtra
             texts.extend(await _texts_of_item(item, extractor))
     if request.instructions:
         texts.append(request.instructions)
+    for tool in request.tools or []:
+        if tool.description is not None:
+            texts.append(tool.description)
+        texts.extend(_strings_of(tool.parameters))
+    if request.text is not None:
+        texts.extend(_strings_of(request.text.format))
     return texts
 
 
@@ -51,17 +65,18 @@ async def collect_normalized_values(
 ) -> list[str]:
     """Нормализованные значения ПДн всех текстов — вход resolve_context.
 
-    Если передан активный анонимайзер — значения по его спанам (в проде это
-    гибрид с моделью: персоны не из словаря, а из модели).
+    Если передан анонимизатор с детекцией (find_spans) — значения по его спанам
+    (с моделью: персоны не из словаря, а из модели). Спаны считаются вне цикла
+    событий: у длинного текста модель работает секунды.
     """
-    if anonymizer is not None and hasattr(anonymizer, "spans"):
-        values: list[str] = []
-        for text in await collect_input_texts(request, extractor):
-            for span in anonymizer.spans(text):
+    values: list[str] = []
+    texts = await collect_input_texts(request, extractor)
+    if anonymizer is not None and hasattr(anonymizer, "find_spans"):
+        for text in texts:
+            for span in await anonymizer.find_spans(text):
                 values.append(normalize_value(span.text, span.entity_type))
         return values
-    values = []
-    for text in await collect_input_texts(request, extractor):
+    for text in texts:
         for span in detect(text):
             values.append(normalize_value(span.text, span.entity_type))
     return values
@@ -79,13 +94,21 @@ async def build_model_payload(
 
     input_file превращается в input_text с извлечённым текстом — файл наружу
     не уходит. fc-элементы: arguments анонимизируются с сохранением JSON-структуры,
-    id/call_id/name не трогаются (ТЗ п.6).
+    id/call_id/name не трогаются (ТЗ п.6). Параметры генерации передаются как
+    есть, кроме текстов схем. Описания функций и тексты их схем параметров —
+    тоже промпт модели: анонимизируются, как и сообщения.
     """
 
     async def anon(text: str) -> str:
         return (await anonymizer.anonymize(text, user_id=user_id, context_id=context_id)).text
 
     payload: dict[str, Any] = {"model": request.model, "store": False, "stream": request.stream}
+    payload.update(request.generation_params())
+    if request.text is not None and request.text.format is not None:
+        payload["text"] = {
+            **payload.get("text", {}),
+            "format": await _anonymized_structure(request.text.format, anon),
+        }
 
     if request.instructions:
         payload["instructions"] = await anon(request.instructions)
@@ -99,24 +122,81 @@ async def build_model_payload(
         payload["input"] = items
 
     if request.tools:
-        payload["tools"] = [tool.model_dump() for tool in request.tools]
+        payload["tools"] = [await _anonymized_tool(tool, anon) for tool in request.tools]
     return payload
 
 
-def llm_answer_text(llm_response: dict[str, Any]) -> str:
-    """Текст ответа внешней модели — первый output_text из message-элементов."""
-    for item in llm_response.get("output", []):
-        if item.get("type") != "message":
+async def _anonymized_tool(
+    tool: FunctionTool, anon: Callable[[str], Awaitable[str]]
+) -> dict[str, Any]:
+    """Определение функции: имя, strict — как есть; описание и тексты схемы
+    параметров — через анонимизатор (структура схемы сохраняется)."""
+    data = tool.model_dump()
+    if tool.description is not None:
+        data["description"] = await anon(tool.description)
+    data["parameters"] = await _anonymized_structure(tool.parameters, anon)
+    return data
+
+
+async def _anonymized_structure(value: Any, anon: Callable[[str], Awaitable[str]]) -> Any:
+    """Строки вложенной структуры (описания, примеры, enum) — через анонимизатор."""
+    if isinstance(value, str):
+        return await anon(value)
+    if isinstance(value, list):
+        return [await _anonymized_structure(element, anon) for element in value]
+    if isinstance(value, dict):
+        return {key: await _anonymized_structure(element, anon) for key, element in value.items()}
+    return value
+
+
+def _strings_of(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list):
+        return [text for element in value for text in _strings_of(element)]
+    if isinstance(value, dict):
+        return [text for element in value.values() for text in _strings_of(element)]
+    return []
+
+
+async def restored_response(
+    llm_response: dict[str, Any], restore: Callable[[str], Awaitable[str]]
+) -> dict[str, Any]:
+    """Ответ внешней модели целиком, с восстановлением маркеров (режим Б).
+
+    Элементы output, их порядок, id, статус и usage проходят как есть — терять
+    нельзя ничего: второе сообщение, отказ, рассуждения. Восстанавливаются
+    текст и отказ сообщения, аргументы вызова функции (с сохранением
+    JSON-структуры — ТЗ п.6) и тексты рассуждений.
+    """
+    restored = copy.deepcopy(llm_response)
+    output = restored.get("output")
+    if not isinstance(output, list):
+        return restored
+    for item in output:
+        if not isinstance(item, dict):
             continue
-        for part in item.get("content", []):
-            if part.get("type") == "output_text":
-                return str(part.get("text", ""))
-    return ""
+        kind = item.get("type")
+        if kind == "message":
+            for part in item.get("content") or []:
+                if isinstance(part, dict):
+                    await _restore_output_part(part, restore)
+        elif kind == "function_call" and isinstance(item.get("arguments"), str):
+            item["arguments"] = await restore_json(item["arguments"], restore)
+        elif kind == "reasoning":
+            for part in [*(item.get("summary") or []), *(item.get("content") or [])]:
+                if isinstance(part, dict) and isinstance(part.get("text"), str):
+                    part["text"] = await restore(part["text"])
+    return restored
 
 
-def llm_function_calls(llm_response: dict[str, Any]) -> list[dict[str, Any]]:
-    """Вызовы функций в ответе модели — пересылаются с сохранением id/call_id."""
-    return [item for item in llm_response.get("output", []) if item.get("type") == "function_call"]
+async def _restore_output_part(
+    part: dict[str, Any], restore: Callable[[str], Awaitable[str]]
+) -> None:
+    if part.get("type") == "output_text" and isinstance(part.get("text"), str):
+        part["text"] = await restore(part["text"])
+    elif part.get("type") == "refusal" and isinstance(part.get("refusal"), str):
+        part["refusal"] = await restore(part["refusal"])
 
 
 async def _texts_of_item(item: InputItem, extractor: FileExtractor) -> list[str]:
@@ -124,17 +204,36 @@ async def _texts_of_item(item: InputItem, extractor: FileExtractor) -> list[str]
         return [item.arguments]
     if isinstance(item, FunctionCallOutputItem):
         return [item.output]
+    if isinstance(item, ReasoningInputItem):
+        return [part.text for part in _reasoning_texts(item)]
 
     if isinstance(item.content, str):
         return [item.content]
     texts: list[str] = []
     for part in item.content:
-        if isinstance(part, InputTextPart):
+        if isinstance(part, (InputTextPart, OutputTextPart)):
             texts.append(part.text)
+        elif isinstance(part, RefusalPart):
+            texts.append(part.refusal)
         elif isinstance(part, InputFilePart):
             uri = parse_data_uri(part.file_data)
             texts.append(await extractor.extract_text(uri.payload_b64, part.filename))
     return texts
+
+
+def _reasoning_texts(item: ReasoningInputItem) -> list[ReasoningText]:
+    return [*(item.summary or []), *(item.content or [])]
+
+
+def _envelope(item: MessageItem) -> dict[str, Any]:
+    """Сообщение с полями, с которыми оно пришло (type/id/status): прошлое
+    сообщение модели клиент возвращает в том же виде."""
+    data: dict[str, Any] = {"role": item.role}
+    for name in ("type", "id", "status"):
+        value = getattr(item, name)
+        if value is not None:
+            data[name] = value
+    return data
 
 
 async def _anonymized_item(
@@ -155,19 +254,32 @@ async def _anonymized_item(
             "call_id": item.call_id,
             "output": await anon(item.output),
         }
+    if isinstance(item, ReasoningInputItem):
+        restored = item.model_dump(exclude_none=True)
+        for part in [*(restored.get("summary") or []), *(restored.get("content") or [])]:
+            part["text"] = await anon(part["text"])
+        return restored
 
     if isinstance(item.content, str):
-        return {"role": item.role, "content": await anon(item.content)}
+        return {**_envelope(item), "content": await anon(item.content)}
 
     parts: list[dict[str, Any]] = []
     for part in item.content:
         if isinstance(part, InputTextPart):
             parts.append({"type": "input_text", "text": await anon(part.text)})
+        elif isinstance(part, OutputTextPart):
+            # Часть прошлого ответа: тип сохраняем — модель ждёт output_text
+            echoed: dict[str, Any] = {"type": "output_text", "text": await anon(part.text)}
+            if part.annotations:
+                echoed["annotations"] = part.annotations
+            parts.append(echoed)
+        elif isinstance(part, RefusalPart):
+            parts.append({"type": "refusal", "refusal": await anon(part.refusal)})
         elif isinstance(part, InputFilePart):
             uri = parse_data_uri(part.file_data)
             text = await extractor.extract_text(uri.payload_b64, part.filename)
             parts.append({"type": "input_text", "text": await anon(text)})
-    return {"role": item.role, "content": parts}
+    return {**_envelope(item), "content": parts}
 
 
 async def _anonymize_json(arguments: str, anon: Callable[[str], Awaitable[str]]) -> str:

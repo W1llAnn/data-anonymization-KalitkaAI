@@ -2,13 +2,24 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from anongw.app import create_app
+# Тесты не зависят от локального `.env` и переменных окружения разработчика: модель включают
+# только те тесты, что задают путь сами, ключи — фикстуры. Ставится до импорта `anongw.app`:
+# модуль создаёт приложение при импорте, и `.env` из примера с заглушками ключей (кириллица)
+# обрывал бы сборку тестов.
+os.environ.update(
+    ANONGW_NER_MODEL_PATH="",
+    ANONGW_SERVICE_API_KEY="dev-service-key",
+    ANONGW_MODEL_API_KEY="dev-model-key",
+)
+
+from anongw.app import create_app  # noqa: E402
 
 TEST_SERVICE_KEY = "test-service-key"
 

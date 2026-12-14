@@ -37,13 +37,27 @@ _ACCOUNT_RE = re.compile(r"сч[её]т\w*\s*(?:№|N|#)?\s*(\d{20})(?!\d)", re.
 
 # Адрес: канонические сегменты с сокращениями; хотя бы город или улица.
 # После «г.» только горизонтальные пробелы — иначе «2017   г.\n\nМы» даёт FP
-_CITY_SEG = r"(?:г|гор(?:од)?)\.?[ \t]*[А-ЯЁ][а-яё-]+"
-_STREET_SEG = r"(?:ул|улица|пр-т|пр|проспект|пер|переулок|ш|шоссе)\.?[ \t]*[А-ЯЁ][а-яё-]+"
+# Сокращение начинается на границе слова — иначе «Олег Тихонов» читается
+# как «…г Тихонов» (последняя буква имени сходит за «город»)
+_LEFT_BOUNDARY = r"(?<![А-ЯЁа-яёA-Za-z])"
+# Название с дефисом целиком: Санкт-Петербург, Ростов-на-Дону
+_NAME = r"[А-ЯЁ][а-яё]+(?:-[А-ЯЁ]?[а-яё]+)*"
+# Составное название целиком: «Нижний Новгород», «Старый Оскол», «Сергиев Посад».
+# Второе слово с заглавной берём только после прилагательного из списка — иначе
+# за название читалось бы «г. Тверь Кузнецов»
+_COMPOUND_FIRST = (
+    r"(?:(?:Бел|Больш|Верхн|Велик|Восточн|Горяч|Дальн|Западн|Красн|Лев|Мал|Минеральн|"
+    r"Набережн|Нижн|Нов|Прав|Северн|Средн|Стар|Светл|Южн)"
+    r"(?:ый|ий|ой|ая|яя|ое|ее|ые|ие)|Сергиев)"
+)
+_CITY_NAME = rf"(?:{_COMPOUND_FIRST}[ \t]+{_NAME}|{_NAME})"
+_CITY_SEG = rf"{_LEFT_BOUNDARY}(?:г|гор(?:од)?)\.?[ \t]*{_CITY_NAME}"
+_STREET_SEG = rf"{_LEFT_BOUNDARY}(?:ул|улица|пр-т|пр|проспект|пер|переулок|ш|шоссе)\.?[ \t]*{_NAME}"
 _HOUSE_SEG = r"д(?:ом)?\.?\s*\d+(?:\s*(?:к|корп|стр)\.?\s*\w+)?"
 _FLAT_SEG = r"кв(?:артира)?\.?\s*\d+"
 _TAIL = rf"(?:[ \t]*,?[ \t]*{_HOUSE_SEG})?(?:[ \t]*,?[ \t]*{_FLAT_SEG})?"
 _ADDRESS_CITY_BARE_RE = re.compile(
-    rf"(?:по адресу|адрес)[ \t]+([А-ЯЁ][а-яё-]+(?:\s*,\s*{_STREET_SEG})?{_TAIL}?)"
+    rf"(?:по адресу|адрес)[ \t]+({_CITY_NAME}(?:\s*,\s*{_STREET_SEG})?{_TAIL}?)"
 )
 _ADDRESS_CONTEXT_RE = re.compile(
     rf"(?:по адресу|адрес[:\s])[ \t]*({_CITY_SEG}(?:\s*,\s*{_STREET_SEG})?{_TAIL})",
@@ -54,12 +68,19 @@ _STREET_INV_RE = re.compile(
 )
 _ADDRESS_RE = re.compile(rf"{_CITY_SEG}(?:\s*,\s*{_STREET_SEG})?{_TAIL}|{_STREET_SEG}{_TAIL}")
 
-# Паспорт/ПТС/СТС с разделителем «№» (реальные ДКП): «6505 № 123456»,
-# «66 ХЕ № 123456», «66 АА № 654321». Серия 2–4 цифры (+ до 2 букв) обязательна,
+# Паспорт/ПТС/СТС с разделителем «№» (реальные ДКП): «8874 № 897531»,
+# «01 ОО № 897531», «01 ОО № 613586». Серия 2–4 цифры (+ до 2 букв) обязательна,
 # иначе «заказ №123456» ложно срабатывает
 # Паспорт/ПТС/СТС с двухчастной серией и префиксом: «66 02 №670101», «серия ТС 67 №836488»
+# (ТС — часть обозначения серии на документе). Буквы перед серией — только когда они
+# есть: группа из одних пробелов захватывала пробел перед номером, и спан начинался
+# с него. Слово-тип документа («ПТС 43 АА № 654321») в спан не входит: буквы не
+# начинаются внутри слова и не называют тип документа
+_DOC_TYPE_WORD = r"(?:ППТС|ПТС|СТС|ВУ)"
 _PASSPORT_NO2_RE = re.compile(
-    r"(?<!\d)(?:[А-ЯЁ]{0,3}[ \t-]*)?\d{1,4}(?:[ \t-]*\d{2})?[ \t-]*"
+    r"(?<!\d)(?:"
+    rf"{_LEFT_BOUNDARY}(?!{_DOC_TYPE_WORD}\b)[А-ЯЁ]{{1,3}}[ \t-]*)?"
+    r"\d{1,4}(?:[ \t-]*\d{2})?[ \t-]*"
     r"[А-ЯЁ]{0,3}[ \t-]*№\s*\d{6,7}(?!\d)"
 )
 _PASSPORT_NO_RE = re.compile(r"(?<!\d)\d{1,4}[ \t-]*[А-ЯЁ]{0,2}[ \t-]*№\s*\d{6}(?!\d)")
@@ -101,6 +122,17 @@ def _snils_valid(digits: list[int]) -> bool:
     if control == 100:
         control = 0
     return control == digits[9] * 10 + digits[10]
+
+
+def _is_hotline(value: str) -> bool:
+    """Федеральный номер 8-800 — горячая линия, публичный, не персональный телефон.
+
+    Код идёт сразу за «8»/«+7»; в записи с кодом в скобках — «(800) 123-45-67» — он первый.
+    """
+    digits = _digits(value)
+    with_trunk = len(digits) == 11 and value.lstrip("+").startswith(("7", "8"))
+    code = digits[1:4] if with_trunk else digits[:3]
+    return code == [8, 0, 0]
 
 
 def _spans(
@@ -145,7 +177,7 @@ def detect_strict(text: str) -> list[Span]:
         if _snils_valid(_digits(span.text)):
             found.append(span)
     found += _spans(text, _PASSPORT_RE, EntityType.DOC_ID)
-    found += _spans(text, _PASSPORT_NO_RE, EntityType.DOC_ID)  # «6505 № 123456», «66 ХЕ № 123456»
+    found += _spans(text, _PASSPORT_NO_RE, EntityType.DOC_ID)  # «8874 № 897531», «01 ОО № 897531»
     found += _spans(
         text, _PASSPORT_NO2_RE, EntityType.DOC_ID
     )  # «66 02 №670101», «серия ТС 67 №836488»
@@ -167,8 +199,15 @@ def detect_strict(text: str) -> list[Span]:
         start, end = match.span(1)  # ПДн — только номер, слово «счёт» остаётся в тексте
         found.append(Span(start, end, EntityType.DOC_ID, match.group(1)))
 
-    found += _spans(text, _PHONE_RE, EntityType.PHONE)
-    found += _spans(text, _PHONE_CITY_RE, EntityType.PHONE)  # городские с кодом в скобках
+    # Горячая линия 8-800 — не персональные данные, в датасете такие ловушки не размечаются
+    found += [
+        span for span in _spans(text, _PHONE_RE, EntityType.PHONE) if not _is_hotline(span.text)
+    ]
+    found += [
+        span
+        for span in _spans(text, _PHONE_CITY_RE, EntityType.PHONE)  # городские с кодом в скобках
+        if not _is_hotline(span.text)
+    ]
 
     return _resolve_overlaps(text, found)
 

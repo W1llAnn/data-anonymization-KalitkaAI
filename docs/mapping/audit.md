@@ -1,7 +1,7 @@
 # Аудит изоляции и TTL соответствий
 
 > Р5, финальный спринт (push 08). Сводка гарантий с ссылками на тесты —
-> артефакт для отчёта и защиты. Схема хранения: docs/architecture.md §6.
+> артефакт для отчёта и защиты. Схема хранения: `src/anongw/mapping/schema.sql`.
 
 ## Гарантии изоляции
 
@@ -18,7 +18,7 @@
 
 | Гарантия | Механизм | Тест |
 |---|---|---|
-| Просроченная запись невидима в любом чтении | `expires_at > now` в get / get_by_value / find_contexts_by_* | `test_mapping_sqlite.py::test_expired_record_is_invisible_and_cleanup_deletes` |
+| Просроченная запись невидима в любом чтении | `expires_at > now` в get / get_by_values / list_context / find_contexts_by_* | `test_mapping_sqlite.py::test_expired_record_is_invisible_and_cleanup_deletes` |
 | Просроченный маркер не восстанавливается через API | e2e: ручное устаревание записей → restore отдаёт маркер как есть | `test_isolation_e2e.py::test_037_expired_ttl_marker_unknown_e2e` |
 | Фоновая чистка удаляет ровно просроченные, живые не трогает | DELETE ... WHERE expires_at <= now | `test_ttl_review.py::test_stress_mixed_expired_and_alive` (500 записей / 100 контекстов) |
 | Цикл чистки переживает сбой базы | try/except в задаче: лог + продолжение | `test_ttl_review.py::test_ttl_loop_survives_store_errors` |

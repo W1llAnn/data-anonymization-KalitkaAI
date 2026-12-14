@@ -62,3 +62,21 @@ def test_span_metrics_counts_fp_and_fn() -> None:
     assert metrics["EMAIL"]["recall"] == 0.0  # пропущенная сущность
     assert metrics["PHONE"]["precision"] == 0.0  # ложное срабатывание
     assert 0 < metrics["macro"]["f1"] < 1
+
+
+def _one_hot(index: int) -> list[float]:
+    return [10.0 if position == index else 0.0 for position in range(len(LABELS))]
+
+
+def test_masked_predictions_follow_label_mask() -> None:
+    """Регресс: dev-метрика журнала считалась без маски. На позициях -100 модель
+    не училась и ставит туда B-персону — без маски каждый такой сабтокен ложный спан."""
+    from eval.metrics import masked_predictions
+
+    person, outside = LABEL2ID["B-PERSON"], LABEL2ID["O"]
+    labels = [[person, -100, outside]]  # B-персона, продолжение слова, O
+    logits = [[_one_hot(person), _one_hot(person), _one_hot(outside)]]
+
+    assert masked_predictions(logits, labels) == labels
+    assert span_metrics(labels, masked_predictions(logits, labels))["macro"]["f1"] == 1.0
+    assert span_metrics(labels, [[person, person, outside]])["PERSON"]["f1"] == 0.0

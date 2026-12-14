@@ -58,11 +58,25 @@ def lemma(word: str) -> str:
     return parses[0].normal_form.lower().replace("ё", "е")
 
 
+@lru_cache(maxsize=8192)
+def lexemes(word: str) -> frozenset[str]:
+    """Нормальные формы слова по всем разборам (нижний регистр, ё→е).
+
+    Лучший разбор редкой фамилии в разных падежах попадает в разные словарные слова
+    («Сведенцев» → «сведенец», «Сведенцева» → «сведенцев»; «Цэрэндоржу» → «цэрэндоржать»),
+    а пересечение разборов связывает формы одной фамилии («Цэрэндорж» и «Цэрэндоржу»
+    оба имеют разбор «цэрэндорж»).
+    """
+    return frozenset(
+        parse.normal_form.lower().replace("ё", "е") for parse in _analyzer().parse(word)
+    )
+
+
 _PATRONYMIC_SUFFIXES = ("ович", "евич", "ьевич", "овна", "евна", "ична", "нична")
 
 
 def _is_patronymic(word: str) -> bool:
-    """Отчество без словаря: стандартные суффиксы («Иванович», «Сергеевна»)."""
+    """Отчество без словаря: стандартные суффиксы («Викторович», «Павлович»)."""
     return word.lower().endswith(_PATRONYMIC_SUFFIXES)
 
 
@@ -72,7 +86,7 @@ def detect_persons(text: str) -> list[Span]:
     съест вторую половину настоящей пары.
 
     Полное ФИО (пара + отчество) склеивается в один спан: в реальных документах
-    («Сидоров Михаил Иванович») иначе отчество остаётся в тексте.
+    («Кузнецов Артём Павлович») иначе отчество остаётся в тексте.
     """
     words = [(m.group(0), m.start(), m.end()) for m in _CAP_WORD_RE.finditer(text)]
     spans: list[Span] = []
@@ -85,7 +99,7 @@ def detect_persons(text: str) -> list[Span]:
         if (lemma_first in _FIRST_NAMES and lemma_second in _SURNAMES) or (
             lemma_first in _SURNAMES and lemma_second in _FIRST_NAMES
         ):
-            # Третье слово-отчество: «Сидоров Михаил Иванович» → один спан
+            # Третье слово-отчество: «Кузнецов Артём Павлович» → один спан
             next_position = _next_word(words, end)
             if next_position is not None:
                 third, third_start, third_end = next_position

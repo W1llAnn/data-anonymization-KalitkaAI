@@ -1,0 +1,97 @@
+{
+  "base_model": "DeepPavlov/rubert-base-cased",
+  "data": {
+    "file": "train_v5.jsonl",
+    "examples": 7720,
+    "entities": 31677,
+    "templates": 36,
+    "per_type": {
+      "ADDRESS": 5730,
+      "DOC_ID": 7831,
+      "EMAIL": 4400,
+      "PERSON": 9713,
+      "PHONE": 4003
+    }
+  },
+  "split": {
+    "train": 6948,
+    "dev": 772,
+    "seed": null
+  },
+  "hyperparameters": {
+    "learning_rate": 3e-05,
+    "batch": 16,
+    "epochs_planned": 10,
+    "seed": 42,
+    "weight_decay": 0.01,
+    "warmup_steps": 434,
+    "lr_scheduler": "linear",
+    "fp16": true,
+    "save_total_limit": 2,
+    "metric_for_best_model": "f1",
+    "early_stopping_patience": 3,
+    "selection": "лучшая эпоха по dev F1 (маска -100)"
+  },
+  "environment": {
+    "python": "3.14.7",
+    "torch": "2.14.1+cu126",
+    "transformers": "5.21.0",
+    "hardware": "NVIDIA GeForce RTX 3060 12 ГБ",
+    "cuda": "12.6"
+  },
+  "parameters": 177271307,
+  "epochs": [
+    {
+      "epoch": 1,
+      "train_loss": 0.29696,
+      "learning_rate_max": 2.8963133640552997e-05,
+      "dev_loss": 0.00045813951874151826,
+      "dev_precision": 1.0,
+      "dev_recall": 1.0,
+      "dev_f1": 1.0,
+      "saved_as": "checkpoint-435",
+      "is_best": true
+    },
+    {
+      "epoch": 2,
+      "train_loss": 0.00174,
+      "learning_rate_max": 2.9961695607763024e-05,
+      "dev_loss": 0.00020417652558535337,
+      "dev_precision": 1.0,
+      "dev_recall": 1.0,
+      "dev_f1": 1.0,
+      "saved_as": "checkpoint-870",
+      "is_best": false
+    },
+    {
+      "epoch": 3,
+      "train_loss": 0.00049,
+      "learning_rate_max": 2.6590909090909093e-05,
+      "dev_loss": 0.00011426225682953373,
+      "dev_precision": 1.0,
+      "dev_recall": 1.0,
+      "dev_f1": 1.0,
+      "saved_as": "checkpoint-1305",
+      "is_best": false
+    },
+    {
+      "epoch": 4,
+      "train_loss": 0.00043,
+      "learning_rate_max": 2.3220122574055162e-05,
+      "dev_loss": 8.573900413466617e-05,
+      "dev_precision": 1.0,
+      "dev_recall": 1.0,
+      "dev_f1": 1.0,
+      "saved_as": "checkpoint-1740",
+      "is_best": false
+    }
+  ],
+  "best_epoch": 1,
+  "epochs_run": 4,
+  "stopped_early": true,
+  "steps": 1740,
+  "train_runtime_sec": 349.7,
+  "samples_per_second": 79.48,
+  "steps_per_second": 4.976,
+  "final_train_loss": 0.07235
+}

@@ -1,10 +1,18 @@
 """Схемы проверенного профиля Responses API (неделя 2, пуш 1, Р1).
 
-Запрос — что принимаем: model, instructions, input (строка или текстовые
-сообщения с inline-файлами), tools (function), stream, store=false.
-Всё вне профиля (previous_response_id, file_id/file_url, изображения,
-непрозрачные поля) отклоняется на этапе валидации — ДО обращения к модели.
-Матрица: docs/architecture.md §5.
+Запрос — что принимаем: model, instructions, input (строка; сообщение с
+текстовыми частями и inline-файлами; элементы истории — вызовы функций,
+их результаты, рассуждения), tools (function), параметры генерации
+(temperature, max_output_tokens, tool_choice и другие), stream, store=false.
+
+Профиль делится на две части. Параметры генерации и элементы истории
+прозрачны для защиты: они либо не несут ПДн, либо их тексты анонимизируются,
+и они передаются модели. Всё, что выводит диалог из-под контроля сервиса —
+серверное состояние (previous_response_id, conversation, background,
+store=true), идентификаторы и метаданные запроса (user, metadata), ссылки на
+файлы вместо содержимого (file_id/file_url), изображения и непрозрачные
+поля — отклоняется на этапе валидации, ДО обращения к модели.
+Матрица: docs/compatibility_matrix.md.
 """
 
 from __future__ import annotations
@@ -15,7 +23,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-# --- Части входных сообщений ---
+# --- Части сообщений ---
 
 
 class InputTextPart(BaseModel):
@@ -42,16 +50,46 @@ class InputFilePart(BaseModel):
     file_data: str
 
 
-ContentPart = Annotated[InputTextPart | InputFilePart, Field(discriminator="type")]
-
-
-class MessageItem(BaseModel):
-    """Сообщение истории: только текстовые части."""
+class OutputTextPart(BaseModel):
+    """Текст прошлого ответа модели: клиент возвращает его в истории второго хода."""
 
     model_config = ConfigDict(extra="forbid")
 
+    type: Literal["output_text"]
+    text: str
+    annotations: list[Any] = Field(default_factory=list)
+
+
+class RefusalPart(BaseModel):
+    """Отказ модели в прошлом ответе — тоже текст истории."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["refusal"]
+    refusal: str
+
+
+ContentPart = Annotated[
+    InputTextPart | InputFilePart | OutputTextPart | RefusalPart, Field(discriminator="type")
+]
+
+# --- Элементы input ---
+
+
+class MessageItem(BaseModel):
+    """Сообщение: роль и текстовые части.
+
+    С type/id/status — в том виде, в каком оно приходит в output ответа:
+    так клиент возвращает прошлое сообщение модели во втором ходе диалога.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["message"] | None = None
+    id: str | None = None
     role: Literal["user", "assistant", "system", "developer"]
     content: str | list[ContentPart]
+    status: Literal["in_progress", "completed", "incomplete"] | None = None
 
 
 class FunctionTool(BaseModel):
@@ -63,6 +101,7 @@ class FunctionTool(BaseModel):
     name: str
     description: str | None = None
     parameters: dict[str, Any] | None = None
+    strict: bool | None = None
 
 
 class FunctionCallInputItem(BaseModel):
@@ -92,7 +131,77 @@ class FunctionCallOutputItem(BaseModel):
     output: str
 
 
-InputItem = MessageItem | FunctionCallInputItem | FunctionCallOutputItem
+class ReasoningText(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: str
+    text: str
+
+
+class ReasoningInputItem(BaseModel):
+    """Рассуждение модели из прошлого ответа.
+
+    Моделям с рассуждениями его нужно возвращать в истории между вызовами
+    функций. Тексты резюме анонимизируются; encrypted_content — шифрованный
+    блоб самой модели, проходит как есть.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["reasoning"]
+    id: str | None = None
+    summary: list[ReasoningText] | None = None
+    content: list[ReasoningText] | None = None
+    encrypted_content: str | None = None
+    status: Literal["in_progress", "completed", "incomplete"] | None = None
+
+
+InputItem = MessageItem | FunctionCallInputItem | FunctionCallOutputItem | ReasoningInputItem
+
+# --- Параметры генерации: ПДн не несут, передаются модели ---
+
+
+class FunctionChoice(BaseModel):
+    """Выбор конкретной функции в tool_choice."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["function"]
+    name: str
+
+
+ToolChoice = Literal["auto", "none", "required"] | FunctionChoice
+
+
+class ReasoningConfig(BaseModel):
+    """Настройки рассуждений (effort, summary)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    effort: str | None = None
+    summary: str | None = None
+
+
+class TextConfig(BaseModel):
+    """Формат ответа (format — в том числе json_schema, verbosity)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    format: dict[str, Any] | None = None
+    verbosity: str | None = None
+
+
+_GENERATION_FIELDS = (
+    "temperature",
+    "top_p",
+    "max_output_tokens",
+    "tool_choice",
+    "parallel_tool_calls",
+    "presence_penalty",
+    "frequency_penalty",
+    "reasoning",
+    "text",
+)
 
 
 class ResponsesApiRequest(BaseModel):
@@ -104,6 +213,18 @@ class ResponsesApiRequest(BaseModel):
     instructions: str | None = None
     input: str | list[InputItem]
     tools: list[FunctionTool] | None = None
+    stream: bool = False
+    store: Literal[False] = False  # store=true отклоняется валидацией
+
+    temperature: float | None = None
+    top_p: float | None = None
+    max_output_tokens: int | None = Field(default=None, gt=0)
+    tool_choice: ToolChoice | None = None
+    parallel_tool_calls: bool | None = None
+    presence_penalty: float | None = None
+    frequency_penalty: float | None = None
+    reasoning: ReasoningConfig | None = None
+    text: TextConfig | None = None
 
     @field_validator("input")
     @classmethod
@@ -114,17 +235,21 @@ class ResponsesApiRequest(BaseModel):
             raise ValueError("input не должен быть пустым списком")
         return value
 
-    stream: bool = False
-    store: Literal[False] = False  # store=true отклоняется валидацией
+    def generation_params(self) -> dict[str, Any]:
+        """Параметры генерации для внешней модели: только заданные клиентом."""
+        params: dict[str, Any] = {}
+        for name in _GENERATION_FIELDS:
+            value = getattr(self, name)
+            if value is not None:
+                params[name] = (
+                    value.model_dump(exclude_none=True) if isinstance(value, BaseModel) else value
+                )
+        return params
 
 
 # --- Объект ответа ---
-
-
-class OutputTextPart(BaseModel):
-    type: Literal["output_text"]
-    text: str
-    annotations: list[Any] = Field(default_factory=list)
+# Маршрут передаёт клиенту объект внешней модели как есть (с подстановкой в
+# режиме Б); классы ниже описывают форму этого объекта и служат тестам.
 
 
 class OutputMessage(BaseModel):
@@ -142,7 +267,7 @@ class FunctionCallItem(BaseModel):
     type: Literal["function_call"]
     call_id: str
     name: str
-    arguments: str  # JSON-строка; санитизация содержимого — неделя 5
+    arguments: str  # JSON-строка; ПДн внутри — только маркеры
     status: Literal["in_progress", "completed", "failed"] = "completed"
 
 
